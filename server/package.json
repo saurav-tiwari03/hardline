@@ -1,5 +1,5 @@
 {
-  "name": "dead-aim-server",
+  "name": "hardline-server",
   "private": true,
   "type": "module",
   "scripts": { "start": "node index.js" },

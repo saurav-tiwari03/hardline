@@ -21,7 +21,7 @@ const server = http.createServer((req, res) => {
   const url = decodeURIComponent((req.url || '/').split('?')[0]);
   let file = path.normalize(path.join(DIST, url === '/' ? 'index.html' : url));
   if (!file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
-    if (!fs.existsSync(path.join(DIST, 'index.html'))) { res.writeHead(200); return res.end('Dead Aim game server running'); }
+    if (!fs.existsSync(path.join(DIST, 'index.html'))) { res.writeHead(200); return res.end('Hardline game server running'); }
     file = path.join(DIST, 'index.html');
   }
   res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
@@ -120,4 +120,4 @@ setInterval(() => {
   broadcast({ t: 's', p: snap });
 }, 50);
 
-server.listen(PORT, () => console.log(`Dead Aim server on :${PORT}`));
+server.listen(PORT, () => console.log(`Hardline server on :${PORT}`));

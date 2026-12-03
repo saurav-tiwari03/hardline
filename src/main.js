@@ -378,7 +378,7 @@ addEventListener('mousemove', (e) => {
 });
 // ---------- networking ----------
 const statusEl = $('status'), nameEl = $('name');
-nameEl.value = localStorage.getItem('deadaim-name') || '';
+nameEl.value = localStorage.getItem('hardline-name') || '';
 const WS_URL = import.meta.env.VITE_WS_URL || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:8080`;
 function net(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); }
 
@@ -482,7 +482,7 @@ function lockPointer() {
   try { Promise.resolve(renderer.domElement.requestPointerLock()).catch(fallback); } catch { fallback(); }
 }
 $('playOnline').addEventListener('click', () => {
-  localStorage.setItem('deadaim-name', nameEl.value.trim());
+  localStorage.setItem('hardline-name', nameEl.value.trim());
   bots.forEach(b => { b.alive = false; b.group.visible = false; });
   if (!online) { player.kills = player.deaths = 0; player.dead = false; player.hp = 100; connect(); updateHud(); }
   lockPointer();
