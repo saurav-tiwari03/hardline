@@ -8,6 +8,7 @@ export const MATCH = {
   respawnMs: 2500,
   spawnProtectMs: 1500,
   tickMs: 50, // 20Hz snapshots
+  multiKillWindowMs: 4000, // kills this close together count as a multi-kill
 };
 
 export const WEAPONS = {

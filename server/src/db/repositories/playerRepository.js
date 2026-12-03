@@ -1,5 +1,5 @@
 // `players` collection: lifetime stats keyed by lower-cased name.
-// { key, name, kills, deaths, headshots, wins, matches, updatedAt }
+// { key, name, kills, deaths, headshots, wins, matches, bestStreak, updatedAt }
 import { getDb } from '../mongo.js';
 import { log } from '../../utils/logger.js';
 
@@ -11,10 +11,13 @@ export const playerRepository = {
     await col()?.createIndexes([{ key: { key: 1 }, unique: true }, { key: { kills: -1 } }]);
   },
 
-  increment(name, inc) {
+  /** $inc counters, and optionally $max fields such as bestStreak */
+  increment(name, inc, max) {
     const c = col();
     if (!c) return Promise.resolve();
-    return c.updateOne({ key: key(name) }, { $set: { name, updatedAt: new Date() }, $inc: inc }, { upsert: true })
+    const update = { $set: { name, updatedAt: new Date() }, $inc: inc };
+    if (max) update.$max = max;
+    return c.updateOne({ key: key(name) }, update, { upsert: true })
       .catch((e) => log.error('player stats write failed', e.message));
   },
 

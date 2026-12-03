@@ -122,6 +122,11 @@ const sfx = {
     o.connect(g); g.connect(out()); o.start(); o.stop(a.currentTime + 0.8);
   },
   reload: () => { tick(300, 0.05); setTimeout(() => tick(450, 0.05), 400); },
+  // rising arpeggio: longer and higher for bigger streaks (tier 0..2)
+  streak: (tier) => {
+    const notes = [[523, 659, 784], [523, 659, 784, 1047], [523, 659, 784, 1047, 1319]][tier];
+    notes.forEach((f, i) => setTimeout(() => tick(f, 0.12, 0.09), i * 70));
+  },
 };
 
 // ---------- viewmodel ----------
@@ -283,6 +288,51 @@ function killFeed({ killer, victim, w = 0, head = false, mine = null }) {
     `<span class="who${mine === 'victim' ? ' you' : ''}">${esc(victim)}</span>`;
   pushFeed(el);
 }
+// ---------- killstreaks ----------
+// The server is authoritative online (it sends streak/multi/ended with each kill); Practice tracks the same numbers locally.
+const MULTI_WINDOW = 4; // seconds, matches MATCH.multiKillWindowMs on the server
+const MULTI_NAMES = { 2: 'DOUBLE KILL', 3: 'TRIPLE KILL', 4: 'QUAD KILL' };
+const STREAK_NAMES = { 3: 'KILLING SPREE', 5: 'RAMPAGE', 7: 'DOMINATING', 10: 'UNSTOPPABLE', 15: 'GODLIKE' };
+const multiName = (n) => (n >= 5 ? 'MEGA KILL' : MULTI_NAMES[n]);
+const streakName = (n) => STREAK_NAMES[n] || (n > 15 && n % 5 === 0 ? 'LEGENDARY' : null);
+const streakTier = (n) => (n >= 10 ? 2 : n >= 5 ? 1 : 0);
+const local = { streak: 0, multi: 0, lastKillAt: -99 }; // Practice mode only
+
+const annEl = $('announce');
+let annQueue = [], annBusy = false;
+function announce(title, sub, tier) {
+  annQueue.push({ title, sub, tier });
+  if (annQueue.length > 3) annQueue.shift(); // don't fall far behind a frantic fight
+  if (!annBusy) nextAnnouncement();
+}
+function nextAnnouncement() {
+  const a = annQueue.shift();
+  if (!a) { annBusy = false; return; }
+  annBusy = true;
+  annEl.className = ''; void annEl.offsetWidth; // restart the CSS animation
+  annEl.innerHTML = `<div class="a-title">${a.title}</div>${a.sub ? `<div class="a-sub">${a.sub}</div>` : ''}`;
+  annEl.className = 'on t' + a.tier;
+  sfx.streak(a.tier);
+  setTimeout(nextAnnouncement, 1500);
+}
+function clearAnnouncements() { annQueue = []; annBusy = false; annEl.className = ''; local.streak = local.multi = 0; local.lastKillAt = -99; }
+
+/** One kill, from either mode. streak/multi belong to the killer; ended is the victim's lost streak. */
+function onStreakKill({ killer, victim, streak, multi, ended, mine }) {
+  if (mine === 'killer') {
+    const m = multi >= 2 ? multiName(multi) : null, st = streakName(streak);
+    if (ended >= 3) announce('SHUTDOWN', `You ended ${esc(victim)}'s ${ended}-kill streak`, 1);
+    if (m && st) announce(m, `${st} · ${streak} kills`, Math.max(streakTier(streak), multi >= 3 ? 1 : 0));
+    else if (m) announce(m, '', multi >= 4 ? 2 : multi >= 3 ? 1 : 0);
+    else if (st) announce(st, `${streak} kills in a row`, streakTier(streak));
+  } else {
+    const st = streakName(streak);
+    if (st) feed(`<b>${esc(killer)}</b> is on a <span class="streak">${st}</span> (${streak})`);
+    if (multi >= 3) feed(`<b>${esc(killer)}</b> got a <span class="streak">${multiName(multi)}</span>`);
+  }
+  if (ended >= 3 && mine !== 'killer') feed(`<b>${esc(killer)}</b> ended ${mine === 'victim' ? 'your' : `<b>${esc(victim)}</b>'s`} ${ended}-kill streak`);
+}
+
 function feed(text) {
   const el = document.createElement('div'); el.className = 'sys'; el.innerHTML = text;
   pushFeed(el);
@@ -321,20 +371,26 @@ function drawTag(tag) {
   const bx = 28, by = 44, bw = W - 56, bh = 16;
   g.fillStyle = 'rgba(8,10,14,.75)'; g.fillRect(bx - 3, by - 3, bw + 6, bh + 6);
   g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(bx, by, bw, bh);
-  g.fillStyle = 'rgba(255,255,255,.9)'; g.fillRect(bx, by, bw * Math.max(0, tag.ghost) / 100, bh);
-  const pct = Math.max(0, tag.shown) / 100;
-  g.fillStyle = pct > 0.6 ? '#3dff8b' : pct > 0.3 ? '#ffd23d' : '#ff2e44';
-  g.fillRect(bx, by, bw * pct, bh);
+  // recent-damage trail: dim red, so it never reads as health
+  g.fillStyle = 'rgba(255,46,68,.35)'; g.fillRect(bx, by, bw * Math.max(0, tag.ghost) / 100, bh);
+  const pct = Math.max(0, tag.shown) / 100, real = tag.hp / 100;
+  const color = real > 0.6 ? '#3dff8b' : real > 0.3 ? '#ffd23d' : '#ff2e44';
+  g.fillStyle = color; g.fillRect(bx, by, bw * pct, bh);
   g.fillStyle = 'rgba(0,0,0,.35)'; // segment ticks every 25 hp
   for (let i = 1; i < 4; i++) g.fillRect(bx + (bw * i) / 4 - 1, by, 2, bh);
+  g.font = '800 15px Inter, system-ui, sans-serif'; g.textBaseline = 'middle';
+  g.lineWidth = 4; g.strokeStyle = 'rgba(0,0,0,.9)'; g.strokeText(Math.ceil(tag.hp), W / 2, by + bh / 2 + 1);
+  g.fillStyle = '#fff'; g.fillText(Math.ceil(tag.hp), W / 2, by + bh / 2 + 1);
   tag.tex.needsUpdate = true;
 }
 function setTagName(tag, name) { tag.name = name; drawTag(tag); }
 function updateTag(tag, hp, dt) {
   hp = Math.max(0, Math.min(100, hp));
-  if (hp > tag.hp) { tag.shown = tag.ghost = hp; } // healed / respawned: jump up
-  else if (hp < tag.hp) tag.ghostHold = 0.35;        // took damage: hold the ghost briefly
+  const changed = hp !== tag.hp;
+  if (hp > tag.hp) { tag.shown = tag.ghost = hp; } // respawned: jump up
+  else if (hp < tag.hp) tag.ghostHold = 0.35;        // took damage: hold the trail briefly
   tag.hp = hp;
+  if (changed) drawTag(tag);
   const before = tag.shown + tag.ghost * 1000;
   tag.shown += (hp - tag.shown) * Math.min(1, dt * 18);
   if (tag.ghostHold > 0) tag.ghostHold -= dt;
@@ -458,6 +514,9 @@ function damagePlayer(amount, from) {
   if (player.hp <= 0) {
     player.dead = true; player.deaths++; player.respawnT = RESPAWN_SECONDS; showDead(from.name, from);
     killFeed({ killer: from.name, victim: 'You', w: 0, mine: 'victim' });
+    from.streak = (from.streak || 0) + 1;
+    onStreakKill({ killer: from.name, victim: 'You', streak: from.streak, multi: 1, ended: local.streak, mine: 'victim' });
+    local.streak = local.multi = 0;
     if (ads) ads = false;
   }
   updateHud();
@@ -500,6 +559,10 @@ function fire() {
       if (bot.hp <= 0) {
         bot.hp = 0; bot.alive = false; bot.deathT = 0; bot.respawnT = 3; player.kills++;
         killFeed({ killer: 'You', victim: bot.name, w: cur, head, mine: 'killer' });
+        const now = performance.now() / 1000;
+        local.multi = now - local.lastKillAt <= MULTI_WINDOW ? local.multi + 1 : 1; local.lastKillAt = now; local.streak++;
+        const ended = bot.streak || 0; bot.streak = 0;
+        onStreakKill({ killer: 'You', victim: bot.name, streak: local.streak, multi: local.multi, ended, mine: 'killer' });
         if (player.kills >= WIN_KILLS) endGame();
       }
     } else impact(h.point, h.face.normal);
@@ -534,14 +597,20 @@ function endGame() {
   const rows = [{ name: me.name || 'You', kills: player.kills, deaths: player.deaths }, ...bots.map((b) => ({ name: b.name, kills: '–', deaths: '–' }))];
   showResults({ eyebrow: 'PRACTICE COMPLETE', title: 'VICTORY', win: true, sub: `You reached ${WIN_KILLS} kills`, rows, primary: 'PLAY AGAIN', secondary: 'MAIN MENU' });
 }
+function refillAmmo() {
+  weaponState.forEach((s, i) => (s.ammo = WEAPONS[i].mag));
+  reloadT = 0; fireCd = 0; ads = false; hud.reload.classList.remove('on');
+}
 function resetGame() {
   player.kills = player.deaths = 0; gameOver = false;
-  for (const w of weaponState) w.ammo = WEAPONS[weaponState.indexOf(w)].mag;
+  clearAnnouncements(); bots.forEach((b) => (b.streak = 0));
   respawnPlayer(); bots.forEach(respawnBot); updateHud();
 }
 function respawnPlayer() {
   player.pos.copy(spawnPoint(null)); player.vel.set(0, 0, 0); player.hp = 100; player.dead = false;
-  for (const b of bots) if (b.alive && Math.hypot(b.pos.x - player.pos.x, b.pos.z - player.pos.z) < 12) { respawnBot(b); }
+  refillAmmo();
+  // move bots that are camping the spawn, but keep their health: moving must never heal them
+  for (const b of bots) if (b.alive && Math.hypot(b.pos.x - player.pos.x, b.pos.z - player.pos.z) < 12) b.pos.copy(spawnPoint(player.pos));
   hideDead(); updateHud();
 }
 
@@ -706,13 +775,13 @@ function onMessage(m) {
 
 function startOnlineMatch(m) {
   cleanupMatch();
-  mode = 'match'; online = true; myId = m.id;
+  mode = 'match'; online = true; myId = m.id; clearAnnouncements();
   bots.forEach((b) => { b.alive = false; b.group.visible = false; });
   m.players.forEach(addRemote);
   board = m.scores; renderBoard();
   player.pos.set(m.spawn.x, 0, m.spawn.z); player.vel.set(0, 0, 0); player.hp = 100; player.dead = false; hideDead({ fade: false });
   player.yaw = Math.atan2(m.spawn.x, m.spawn.z); player.pitch = 0; // face the centre
-  weaponState.forEach((s, i) => (s.ammo = WEAPONS[i].mag)); reloadT = 0; hud.reload.classList.remove('on');
+  refillAmmo();
   matchEndsAt = Date.now() + m.msLeft;
   hud.score.classList.remove('bots');
   updateHud();
@@ -723,8 +792,8 @@ function onMatchMessage(m) {
   switch (m.t) {
     case 'respawn':
       if (m.id === myId) {
-        player.pos.set(m.x, 0, m.z); player.vel.set(0, 0, 0); player.hp = 100; player.dead = false; reloadT = 0;
-        weaponState.forEach((s, i) => (s.ammo = WEAPONS[i].mag)); hud.reload.classList.remove('on');
+        player.pos.set(m.x, 0, m.z); player.vel.set(0, 0, 0); player.hp = 100; player.dead = false;
+        refillAmmo();
         hideDead(); updateHud();
       } else { const r = remotes.get(m.id); if (r) { r.alive = true; r.deathT = 0; r.hp = 100; r.group.visible = true; r.group.rotation.set(0, 0, 0); r.pos.set(m.x, 0, m.z); r.t.set(m.x, 0, m.z); } }
       break;
@@ -743,7 +812,9 @@ function onMatchMessage(m) {
     }
     case 'damage': player.hp = m.hp; hurtFlash(); sfx.hurt(); updateHud(); break;
     case 'kill': {
-      killFeed({ killer: nameOf(m.killer), victim: nameOf(m.victim), w: m.w, head: m.head, mine: m.killer === myId ? 'killer' : m.victim === myId ? 'victim' : null });
+      const mine = m.killer === myId ? 'killer' : m.victim === myId ? 'victim' : null;
+      killFeed({ killer: nameOf(m.killer), victim: nameOf(m.victim), w: m.w, head: m.head, mine });
+      onStreakKill({ killer: nameOf(m.killer), victim: nameOf(m.victim), streak: m.streak || 0, multi: m.multi || 0, ended: m.ended || 0, mine });
       if (m.victim === myId) { player.dead = true; player.hp = 0; ads = false; showDead(nameOf(m.killer), remotes.get(m.killer)); updateHud(); }
       else { const r = remotes.get(m.victim); if (r) { r.alive = false; r.deathT = 0; r.hp = 0; } }
       break;
@@ -790,7 +861,7 @@ function renderProfile() {
   const p = me.profile || {};
   const k = p.kills || 0, d = p.deaths || 0;
   $('tK').textContent = k; $('tD').textContent = d;
-  const stats = [['KILLS', k], ['DEATHS', d], ['K/D', d ? (k / d).toFixed(2) : k.toFixed(2)], ['HEADSHOTS', p.headshots || 0], ['WINS', p.wins || 0]];
+  const stats = [['KILLS', k], ['DEATHS', d], ['K/D', d ? (k / d).toFixed(2) : k.toFixed(2)], ['HEADSHOTS', p.headshots || 0], ['WINS', p.wins || 0], ['BEST STREAK', p.bestStreak || 0]];
   $('myStats').innerHTML = stats.map(([l, v]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join('') +
     (me.name === 'Player' ? '<p class="muted" style="grid-column:1/-1;font-size:13px">Enter a name on the main menu to save your stats.</p>' : '');
 }

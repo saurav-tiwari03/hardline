@@ -15,8 +15,8 @@ export const statsService = {
     catch (e) { log.error('index creation failed', e.message); }
   },
 
-  onKill({ killer, victim, head }) {
-    if (tracked(killer)) playerRepository.increment(killer, { kills: 1, headshots: head ? 1 : 0 });
+  onKill({ killer, victim, head, streak = 0 }) {
+    if (tracked(killer)) playerRepository.increment(killer, { kills: 1, headshots: head ? 1 : 0 }, { bestStreak: streak });
     if (tracked(victim)) playerRepository.increment(victim, { deaths: 1 });
   },
 

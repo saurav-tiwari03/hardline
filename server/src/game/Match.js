@@ -5,6 +5,7 @@ import { S, C } from '../shared/protocol.js';
 import { clampNum } from '../utils/sanitize.js';
 import { pickSpawn } from './spawns.js';
 import { rejectHit, damageFor } from './combat.js';
+import { newStreakState, registerKill } from './streaks.js';
 
 let nextMatchId = 1;
 
@@ -34,7 +35,7 @@ export class Match {
 
   // ---- membership ----
   add(client) {
-    const p = { client, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, w: 0, hp: 100, alive: false, kills: 0, deaths: 0, headshots: 0, lastHit: [0, 0, 0], protectUntil: 0, respawnTimer: null };
+    const p = { client, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, w: 0, hp: 100, alive: false, kills: 0, deaths: 0, headshots: 0, ...newStreakState(), lastHit: [0, 0, 0], protectUntil: 0, respawnTimer: null };
     this.players.set(client.id, p);
     client.match = this;
     this.place(p);
@@ -87,8 +88,9 @@ export class Match {
 
     target.hp = 0; target.alive = false; target.deaths++;
     shooter.kills++; if (head) shooter.headshots++;
-    this.hooks.onKill?.({ killer: shooter.client.name, victim: target.client.name, head });
-    this.broadcast({ t: S.KILL, killer: shooter.client.id, victim: target.client.id, head, w: weapon });
+    const { streak, multi, ended } = registerKill(shooter, target, now);
+    this.hooks.onKill?.({ killer: shooter.client.name, victim: target.client.name, head, streak });
+    this.broadcast({ t: S.KILL, killer: shooter.client.id, victim: target.client.id, head, w: weapon, streak, multi, ended });
     this.broadcast({ t: S.SCORES, s: this.scores() });
     if (shooter.kills >= MATCH.killLimit) return this.finish('kills');
     target.respawnTimer = setTimeout(() => this.respawn(target), MATCH.respawnMs);
@@ -118,7 +120,7 @@ export class Match {
     if (this.ended) return;
     const winner = this.leader()?.client.name || null;
     const results = [...this.players.values()].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths)
-      .map((p) => ({ name: p.client.name, kills: p.kills, deaths: p.deaths, headshots: p.headshots }));
+      .map((p) => ({ name: p.client.name, kills: p.kills, deaths: p.deaths, headshots: p.headshots, bestStreak: p.bestStreak }));
     this.broadcast({ t: S.MATCH_END, reason, winner, results });
     this.hooks.onFinish?.({ matchId: this.id, startedAt: new Date(this.startedAt), endedAt: new Date(), reason, winner, players: results });
     const clients = [...this.players.values()].map((p) => p.client);

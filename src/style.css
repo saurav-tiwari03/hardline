@@ -105,7 +105,7 @@ kbd.mouse.r::before { background: linear-gradient(90deg, #e9ebf0 50%, var(--acce
 .players .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); box-shadow: 0 0 8px var(--good); flex: none; }
 .players .dot.busy { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
 .players .tag { margin-left: auto; font: 600 10px var(--mono); letter-spacing: .1em; color: var(--muted); }
-.statgrid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+.statgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .stat { background: rgba(255, 255, 255, .04); border-radius: 10px; padding: 12px; }
 .stat b { display: block; font: 700 24px var(--mono); }
 .stat span { font: 600 10px var(--ui); letter-spacing: .2em; color: var(--muted); }
@@ -264,3 +264,21 @@ body.is-dead canvas { filter: grayscale(.85) brightness(.7) contrast(1.08); tran
   .lobby-head h2 { font-size: 24px; }
   .btn { height: 62px; font-size: 18px; } .btn.big { height: 70px; font-size: 20px; }
 }
+
+/* ---------- killstreak announcements ---------- */
+#announce { position: absolute; left: 50%; top: 24%; transform: translateX(-50%); text-align: center; pointer-events: none; opacity: 0; }
+#announce.on { animation: annLife 1.5s ease forwards; }
+#announce .a-title { font: 900 46px var(--display); letter-spacing: .14em; color: #fff; white-space: nowrap;
+  text-shadow: 0 0 24px rgba(255, 46, 68, .55), 0 3px 0 rgba(0, 0, 0, .6); }
+#announce.on .a-title { animation: annPunch .45s cubic-bezier(.2, 1.6, .4, 1) both; }
+#announce .a-sub { margin-top: 6px; font: 600 13px var(--ui); letter-spacing: .22em; text-transform: uppercase; color: #d6dae2;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, .8); }
+#announce.on .a-sub { animation: fadeUp .4s .12s ease both; }
+#announce.t1 .a-title { color: var(--accent); text-shadow: 0 0 28px rgba(255, 46, 68, .8), 0 3px 0 rgba(0, 0, 0, .6); }
+#announce.t2 .a-title { color: #ffd23d; text-shadow: 0 0 32px rgba(255, 190, 40, .85), 0 3px 0 rgba(0, 0, 0, .6); }
+#announce.t2.on .a-title { animation: annPunch .45s cubic-bezier(.2, 1.6, .4, 1) both, annGlow .5s .45s ease-in-out 2 alternate; }
+@keyframes annLife { 0% { opacity: 0; } 8% { opacity: 1; } 78% { opacity: 1; } 100% { opacity: 0; transform: translateX(-50%) translateY(-14px); } }
+@keyframes annPunch { 0% { transform: scale(2.2); opacity: 0; letter-spacing: .5em; } 100% { transform: scale(1); opacity: 1; letter-spacing: .14em; } }
+@keyframes annGlow { to { filter: brightness(1.35); } }
+@media (max-width: 700px) { #announce .a-title { font-size: 28px; } #announce .a-sub { font-size: 11px; } }
+#feed .sys .streak { color: var(--accent); font-weight: 800; letter-spacing: .06em; }
