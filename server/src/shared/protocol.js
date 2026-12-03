@@ -23,5 +23,6 @@ export const S = {
   MATCH_END: 'matchEnd',          // { reason, winner, results[] }
   JOIN: 'join', LEAVE: 'leave',   // { id, name?, x?, z? }
   SNAPSHOT: 's',                  // { p: [[id,x,y,z,yaw,pitch,w], ...] }
-  SHOOT: 'shoot', DAMAGE: 'damage', KILL: 'kill', RESPAWN: 'respawn', SCORES: 'scores',
+  KILL: 'kill',                   // { killer, victim, head, w }
+  SHOOT: 'shoot', DAMAGE: 'damage', RESPAWN: 'respawn', SCORES: 'scores',
 };

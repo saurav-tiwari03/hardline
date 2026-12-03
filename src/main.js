@@ -155,9 +155,34 @@ function updateHud() {
   $('sK').textContent = player.kills; $('sD').textContent = player.deaths;
   hud.weapons.innerHTML = WEAPONS.map((w, i) => `<em class="${i === cur ? 'on' : ''}">${i + 1} ${w.name}</em>`).join('');
 }
-function feed(text, head) {
-  const d = document.createElement('div'); d.innerHTML = text + (head ? ' <span class="hs">◎ HEADSHOT</span>' : '');
-  hud.feed.prepend(d); setTimeout(() => d.remove(), 4000);
+// ---------- kill feed (top right) ----------
+const FEED_MAX = 6, FEED_MS = 6000;
+const WEAPON_ICONS = [
+  // rifle
+  '<svg viewBox="0 0 64 20"><path d="M2 7h40l4-3h12v5h4v3h-8l-2 2H34l-3 6h-7l2-6H14l-4 4H4l2-4H2Z" fill="currentColor"/></svg>',
+  // pistol
+  '<svg viewBox="0 0 40 20"><path d="M3 4h32v6h-17l-2 2h-3l-3 7H4l3-8H3Z" fill="currentColor"/></svg>',
+  // sniper
+  '<svg viewBox="0 0 80 20"><path d="M2 8h52l3-2h20v3h-20v3H40l-4 7h-6l2-7H16l-5 5H5l2-5H2Z M22 3h14v3H22Z" fill="currentColor"/></svg>',
+];
+const HEADSHOT_ICON = '<svg class="hs" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="10" cy="10" r="2.4" fill="currentColor"/><path d="M10 0v5M10 15v5M0 10h5M15 10h5" stroke="currentColor" stroke-width="2"/></svg>';
+function pushFeed(el) {
+  hud.feed.prepend(el);
+  while (hud.feed.children.length > FEED_MAX) hud.feed.lastChild.remove();
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 300); }, FEED_MS);
+}
+/** killer/victim are display names; mine: 'killer' | 'victim' | null highlights your own kills and deaths */
+function killFeed({ killer, victim, w = 0, head = false, mine = null }) {
+  const el = document.createElement('div');
+  el.className = 'kill' + (mine ? ` mine ${mine}` : '');
+  el.innerHTML = `<span class="who${mine === 'killer' ? ' you' : ''}">${esc(killer)}</span>` +
+    `<span class="weapon">${WEAPON_ICONS[w] || WEAPON_ICONS[0]}</span>${head ? HEADSHOT_ICON : ''}` +
+    `<span class="who${mine === 'victim' ? ' you' : ''}">${esc(victim)}</span>`;
+  pushFeed(el);
+}
+function feed(text) {
+  const el = document.createElement('div'); el.className = 'sys'; el.innerHTML = text;
+  pushFeed(el);
 }
 let hitTimer;
 function hitmarker(head) {
@@ -272,7 +297,7 @@ function damagePlayer(amount, from) {
   player.hp -= amount; hurtFlash(); sfx.hurt();
   if (player.hp <= 0) {
     player.dead = true; player.deaths++; player.respawnT = 2.5; showDead(from.name);
-    feed(`<b>${from.name}</b> eliminated you`);
+    killFeed({ killer: from.name, victim: 'You', w: 0, mine: 'victim' });
     if (ads) ads = false;
   }
   updateHud();
@@ -312,7 +337,7 @@ function fire() {
       bot.hp -= dmg; hitmarker(head); head ? sfx.head() : sfx.hit();
       if (bot.hp <= 0) {
         bot.alive = false; bot.deathT = 0; bot.respawnT = 3; player.kills++;
-        feed(`You ▸ <b>${bot.name}</b>`, head);
+        killFeed({ killer: 'You', victim: bot.name, w: cur, head, mine: 'killer' });
         if (player.kills >= WIN_KILLS) endGame();
       }
     } else impact(h.point, h.face.normal);
@@ -504,7 +529,7 @@ function onMatchMessage(m) {
     }
     case 'damage': player.hp = m.hp; hurtFlash(); sfx.hurt(); updateHud(); break;
     case 'kill': {
-      feed(`<b>${esc(nameOf(m.killer))}</b> ▸ <b>${esc(nameOf(m.victim))}</b>`, m.head);
+      killFeed({ killer: nameOf(m.killer), victim: nameOf(m.victim), w: m.w, head: m.head, mine: m.killer === myId ? 'killer' : m.victim === myId ? 'victim' : null });
       if (m.victim === myId) { player.dead = true; player.hp = 0; ads = false; showDead(nameOf(m.killer)); updateHud(); }
       else { const r = remotes.get(m.victim); if (r) { r.alive = false; r.deathT = 0; } }
       break;

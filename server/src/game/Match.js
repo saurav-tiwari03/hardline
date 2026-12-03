@@ -88,7 +88,7 @@ export class Match {
     target.hp = 0; target.alive = false; target.deaths++;
     shooter.kills++; if (head) shooter.headshots++;
     this.hooks.onKill?.({ killer: shooter.client.name, victim: target.client.name, head });
-    this.broadcast({ t: S.KILL, killer: shooter.client.id, victim: target.client.id, head });
+    this.broadcast({ t: S.KILL, killer: shooter.client.id, victim: target.client.id, head, w: weapon });
     this.broadcast({ t: S.SCORES, s: this.scores() });
     if (shooter.kills >= MATCH.killLimit) return this.finish('kills');
     target.respawnTimer = setTimeout(() => this.respawn(target), MATCH.respawnMs);

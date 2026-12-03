@@ -174,9 +174,19 @@ tr + tr td { border-top: 1px solid rgba(255, 255, 255, .05); }
 #score .timer { font: 700 16px var(--mono); color: #fff; letter-spacing: .05em; }
 #score.bots .timer, #score.bots .timer-sep { display: none; }
 #score .timer.low { color: var(--accent); }
-#feed { position: absolute; top: 18px; right: 22px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; font-size: 13px; }
-#feed div { background: rgba(14, 16, 22, .7); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; animation: feedIn .15s ease-out; }
-#feed .hs { color: var(--accent); font-weight: 700; margin-left: 6px; }
+#feed { position: absolute; top: 18px; right: 22px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 46vw; }
+#feed > div { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-radius: 6px; background: rgba(10, 12, 17, .72); border: 1px solid rgba(255, 255, 255, .08); font: 600 14px var(--ui); white-space: nowrap; animation: feedIn .18s ease-out; transition: opacity .3s, transform .3s; }
+#feed > div.out { opacity: 0; transform: translateX(12px); }
+#feed .kill .who { color: #f2f4f8; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; }
+#feed .kill .who.you { color: var(--accent); }
+#feed .kill .weapon { display: flex; color: #d6dae2; }
+#feed .kill .weapon svg { height: 14px; width: auto; }
+#feed .kill .hs { width: 15px; height: 15px; color: var(--accent); }
+#feed .kill.mine { border-color: rgba(255, 46, 68, .55); }
+#feed .kill.mine.killer { background: linear-gradient(90deg, rgba(255, 46, 68, .28), rgba(10, 12, 17, .75)); }
+#feed .kill.mine.victim { background: rgba(60, 6, 14, .75); }
+#feed .sys { font: 500 12px var(--ui); color: var(--muted); padding: 4px 10px; }
+#feed .sys b { color: #d6dae2; }
 @keyframes feedIn { from { opacity: 0; transform: translateX(10px); } }
 #reload { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); font: 700 12px var(--mono); letter-spacing: .3em; opacity: 0; color: var(--warn); }
 #reload.on { opacity: 1; }
