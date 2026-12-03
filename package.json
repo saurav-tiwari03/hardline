@@ -6,9 +6,9 @@
   "scripts": {
     "dev": "vite --port 5173",
     "build": "vite build",
-    "server": "node server/index.js",
+    "server": "node --env-file-if-exists=server/.env server/src/index.js",
     "dev:all": "node server/index.js & vite --port 5173",
-    "start": "vite build && node server/index.js"
+    "start": "vite build && npm run server"
   },
   "dependencies": {
     "mongodb": "^7.9.1",

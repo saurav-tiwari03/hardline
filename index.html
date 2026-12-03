@@ -4,81 +4,164 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>Hardline</title>
-<style>
-  :root { --accent:#ff3b4e; --ink:#fff; }
-  * { box-sizing:border-box; margin:0; padding:0; user-select:none; }
-  html,body { height:100%; overflow:hidden; background:#0b0d12; font-family:ui-monospace,Menlo,Consolas,monospace; color:var(--ink); }
-  canvas { display:block; }
-  #hud { position:fixed; inset:0; pointer-events:none; }
-  #crosshair { position:absolute; left:50%; top:50%; width:0; height:0; }
-  #crosshair i { position:absolute; background:#fff; box-shadow:0 0 2px #000; }
-  #crosshair .h { width:8px; height:2px; top:-1px; }
-  #crosshair .v { width:2px; height:8px; left:-1px; }
-  #crosshair .l { left:-16px; } #crosshair .r { left:8px; }
-  #crosshair .t { top:-16px; } #crosshair .b { top:8px; }
-  #hit { position:absolute; left:50%; top:50%; width:26px; height:26px; margin:-13px 0 0 -13px; opacity:0; transition:opacity .25s; }
-  #hit::before,#hit::after { content:""; position:absolute; left:12px; top:-4px; width:2px; height:34px; background:#fff; transform:rotate(45deg); }
-  #hit::after { transform:rotate(-45deg); }
-  #hit.on { opacity:1; transition:none; } #hit.head::before,#hit.head::after { background:var(--accent); }
-  #vignette { position:absolute; inset:0; box-shadow:inset 0 0 160px 40px rgba(255,0,30,.0); transition:box-shadow .4s; }
-  #vignette.hurt { box-shadow:inset 0 0 160px 60px rgba(255,0,30,.75); transition:none; }
-  #scope { position:absolute; inset:0; display:none; background:radial-gradient(circle at center, transparent 0 28vh, #000 28.3vh); }
-  #scope::before { content:""; position:absolute; left:0; right:0; top:50%; height:1px; background:#000; }
-  #scope::after { content:""; position:absolute; top:0; bottom:0; left:50%; width:1px; background:#000; }
-  #bottom { position:absolute; left:28px; bottom:24px; font-size:15px; letter-spacing:.1em; }
-  #hpbar { width:240px; height:10px; background:rgba(255,255,255,.15); margin-top:6px; }
-  #hpfill { height:100%; width:100%; background:#3dff8b; transition:width .15s; }
-  #ammo { position:absolute; right:28px; bottom:24px; text-align:right; }
-  #ammo b { font-size:44px; } #ammo span { opacity:.6; font-size:20px; }
-  #wname { font-size:13px; letter-spacing:.2em; opacity:.8; }
-  #weapons { margin-top:6px; font-size:12px; opacity:.7; }
-  #weapons em { font-style:normal; margin-left:10px; } #weapons em.on { color:var(--accent); opacity:1; }
-  #score { position:absolute; top:18px; left:50%; transform:translateX(-50%); font-size:18px; letter-spacing:.15em; text-shadow:0 0 6px #000; }
-  #feed { position:absolute; top:16px; right:20px; text-align:right; font-size:13px; line-height:1.7; text-shadow:0 0 4px #000; }
-  #feed .hs { color:var(--accent); }
-  #reload { position:absolute; left:50%; top:58%; transform:translateX(-50%); font-size:13px; letter-spacing:.2em; opacity:0; }
-  #reload.on { opacity:1; }
-  #overlay { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:14px; background:rgba(8,10,16,.82); cursor:pointer; text-align:center; }
-  #overlay h1 { font-size:64px; letter-spacing:.18em; } #overlay h1 b { color:var(--accent); }
-  #overlay p { opacity:.75; font-size:14px; line-height:1.9; }
-  #overlay .btn { margin-top:10px; padding:14px 38px; border:2px solid var(--accent); color:var(--accent); letter-spacing:.3em; font-size:16px; }
-  #overlay kbd { border:1px solid rgba(255,255,255,.4); padding:1px 6px; border-radius:3px; font-family:inherit; }
-  #overlay input { user-select:text; background:transparent; border:2px solid rgba(255,255,255,.4); color:#fff; padding:10px 14px; text-align:center; font:inherit; letter-spacing:.2em; width:260px; outline:none; }
-  #overlay input:focus { border-color:var(--accent); }
-  #overlay .btn.alt { border-color:rgba(255,255,255,.4); color:rgba(255,255,255,.75); margin-top:0; padding:10px 28px; font-size:13px; }
-  #status { min-height:18px; font-size:13px; color:#ffd23d; }
-  #lb { font-size:12px; line-height:1.7; opacity:.85; min-width:300px; } #lb h3 { letter-spacing:.3em; font-size:12px; margin-bottom:4px; color:var(--accent); } #lb div { display:flex; justify-content:space-between; gap:24px; }
-  #board { position:absolute; left:50%; top:90px; transform:translateX(-50%); min-width:320px; background:rgba(8,10,16,.75); padding:14px 20px; display:none; font-size:14px; }
-  #board table { width:100%; border-collapse:collapse; } #board td,#board th { padding:3px 10px; text-align:right; } #board td:first-child,#board th:first-child { text-align:left; }
-  #board tr.me { color:var(--accent); }
-  #dead { position:absolute; inset:0; display:none; align-items:center; justify-content:center; font-size:34px; letter-spacing:.3em; color:var(--accent); background:rgba(40,0,6,.45); }
-</style>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@700;800;900&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
+
+<!-- ================= IN-GAME HUD ================= -->
 <div id="hud">
   <div id="vignette"></div>
   <div id="scope"></div>
   <div id="crosshair"><i class="h l"></i><i class="h r"></i><i class="v t"></i><i class="v b"></i></div>
   <div id="hit"></div>
-  <div id="score">KILLS 0 &nbsp;·&nbsp; DEATHS 0</div>
+  <div id="score" class="pill">
+    <span>KILLS <b id="sK">0</b></span><i class="sep"></i><span>DEATHS <b id="sD">0</b></span>
+    <i class="sep timer-sep"></i><span id="sTime" class="timer">8:00</span>
+  </div>
   <div id="feed"></div>
-  <div id="board"></div>
+  <div id="board" class="card"></div>
   <div id="reload">RELOADING</div>
-  <div id="bottom">HEALTH <span id="hp">100</span><div id="hpbar"><div id="hpfill"></div></div></div>
-  <div id="ammo"><div id="wname">RIFLE</div><b id="mag">30</b> <span>/ <span id="res">∞</span></span><div id="weapons"></div></div>
-  <div id="dead">YOU DIED</div>
+  <div id="bottom">
+    <div class="label">HEALTH <b id="hp">100</b></div>
+    <div id="hpbar"><div id="hpfill"></div></div>
+  </div>
+  <div id="ammo">
+    <div id="wname">RIFLE</div>
+    <div class="mag"><b id="mag">30</b><span>/ <span id="res">∞</span></span></div>
+    <div id="weapons"></div>
+  </div>
+  <div id="dead"><div><div class="big">ELIMINATED</div><div class="small" id="deadBy"></div></div></div>
 </div>
+
+<!-- ================= MENUS ================= -->
 <div id="overlay">
-  <h1>HARD<b>LINE</b></h1>
-  <p><kbd>W A S D</kbd> move &nbsp; <kbd>Shift</kbd> sprint &nbsp; <kbd>Space</kbd> jump<br>
-     <kbd>LMB</kbd> shoot &nbsp; <kbd>RMB</kbd> aim / scope &nbsp; <kbd>R</kbd> reload &nbsp; <kbd>1 2 3</kbd> weapons &nbsp; <kbd>Tab</kbd> scoreboard<br>
-     Headshots deal double damage. First to 25 kills wins.</p>
-  <input id="name" maxlength="14" placeholder="YOUR NAME" autocomplete="off" />
-  <div class="btn" id="playOnline">PLAY ONLINE</div>
-  <div class="btn alt" id="playBots">PRACTICE VS BOTS</div>
-  <div id="status"></div>
-  <div id="lb"></div>
+  <div class="streak tl"></div><div class="streak br"></div>
+
+  <header class="topbar">
+    <div class="logo">
+      <svg viewBox="0 0 32 32" width="34" height="34" aria-hidden="true"><path d="M16 2 29 9.5v13L16 30 3 22.5v-13Z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><path d="M16 9 23 13v6l-7 4-7-4v-6Z" fill="currentColor" opacity=".9"/><path d="M9 13l7 4 7-4M16 17v6" stroke="#0e1016" stroke-width="1.6" fill="none"/></svg>
+      <span>HARD<em>LINE</em></span>
+    </div>
+    <div class="pill stats">
+      <span>KILLS <b id="tK">0</b></span><i class="sep"></i><span>DEATHS <b id="tD">0</b></span>
+    </div>
+    <div class="icons">
+      <button class="icon-btn" id="btnLeaderboard" title="Leaderboard" aria-label="Leaderboard"><svg viewBox="0 0 24 24"><path d="M5 20V11M12 20V4M19 20v-6" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button>
+      <button class="icon-btn" id="btnSettings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.4-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.7a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.4L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.4 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.7h4l.4-2.7a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.4ZM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z" transform="translate(-1 0)"/></svg></button>
+      <button class="icon-btn" id="btnFullscreen" title="Fullscreen" aria-label="Fullscreen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" stroke="currentColor" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    </div>
+  </header>
+
+  <!-- Title screen -->
+  <section class="screen" id="scrMenu">
+    <h1 class="title">HARD<em>LINE</em></h1>
+    <div class="tagline"><i></i><span>FAST-PACED FPS ARENA</span><i></i></div>
+    <div class="controls">
+      <div class="ctl"><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>Move</div>
+      <div class="ctl"><kbd>Shift</kbd>Sprint</div>
+      <div class="ctl"><kbd>Space</kbd>Jump</div>
+      <div class="break"></div>
+      <div class="ctl"><kbd class="mouse l">LMB</kbd>Shoot</div>
+      <div class="ctl"><kbd class="mouse r">RMB</kbd>Aim / Scope</div>
+      <div class="ctl"><kbd>R</kbd>Reload</div>
+      <div class="ctl"><span class="keys"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></span>Weapons</div>
+      <div class="ctl"><kbd>Tab</kbd>Scoreboard</div>
+    </div>
+    <p class="rule">Headshots deal <em>double damage</em>. First to <em id="ruleKills">25</em> kills wins.</p>
+    <label class="field">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4.2" fill="currentColor"/><path d="M4 21c.6-4.4 4-6.6 8-6.6s7.4 2.2 8 6.6Z" fill="currentColor"/></svg>
+      <input id="name" maxlength="14" placeholder="Enter your name" autocomplete="off" spellcheck="false" />
+    </label>
+    <button class="btn primary" id="playOnline"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5Z" fill="currentColor"/></svg>PLAY ONLINE</button>
+    <button class="btn ghost" id="playBots"><svg viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="11" rx="3.5" fill="currentColor"/><circle cx="9" cy="13.5" r="1.8" fill="#0e1016"/><circle cx="15" cy="13.5" r="1.8" fill="#0e1016"/><path d="M12 8V4.5" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="3.6" r="1.6" fill="currentColor"/><rect x="1.5" y="11" width="2.2" height="5" rx="1" fill="currentColor"/><rect x="20.3" y="11" width="2.2" height="5" rx="1" fill="currentColor"/></svg>PRACTICE VS BOTS</button>
+    <div class="status" id="status"></div>
+  </section>
+
+  <!-- Lobby -->
+  <section class="screen wide" id="scrLobby">
+    <div class="lobby-head">
+      <button class="link" id="leaveLobby">← Main menu</button>
+      <h2>LOBBY</h2>
+      <span class="muted" id="lobbyWho"></span>
+    </div>
+    <div class="lobby-grid">
+      <aside class="card">
+        <h3>ONLINE <span class="count" id="onlineCount">0</span></h3>
+        <ul class="players" id="onlineList"></ul>
+      </aside>
+      <main class="lobby-main">
+        <div class="card start-card">
+          <button class="btn primary big" id="startMatch"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5Z" fill="currentColor"/></svg>START MATCH</button>
+          <p class="muted" id="matchRules">Quick match · up to 8 players · 25 kills or 8:00</p>
+        </div>
+        <div class="card">
+          <h3>YOUR STATS</h3>
+          <div class="statgrid" id="myStats"></div>
+        </div>
+        <div class="card">
+          <h3>LIVE MATCHES <span class="count" id="matchCount">0</span></h3>
+          <div id="matchList"></div>
+        </div>
+      </main>
+      <aside class="card chat">
+        <h3>LOBBY CHAT</h3>
+        <div class="messages" id="chatLog"></div>
+        <form id="chatForm"><input id="chatInput" maxlength="120" placeholder="Say something…" autocomplete="off" /><button class="btn small">SEND</button></form>
+      </aside>
+    </div>
+  </section>
+
+  <!-- Joining -->
+  <section class="screen" id="scrJoining">
+    <div class="spinner"></div>
+    <h2>FINDING MATCH</h2>
+    <p class="muted">Dropping you into the arena…</p>
+  </section>
+
+  <!-- Pause -->
+  <section class="screen" id="scrPause">
+    <div class="card narrow">
+      <h2>PAUSED</h2>
+      <p class="muted" id="pauseNote">The match keeps running while you're paused.</p>
+      <button class="btn primary" id="resume"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5Z" fill="currentColor"/></svg>RESUME</button>
+      <button class="btn ghost" id="quit">LEAVE MATCH</button>
+    </div>
+  </section>
+
+  <!-- Results -->
+  <section class="screen" id="scrResults">
+    <div class="card results">
+      <div class="eyebrow" id="resReason">MATCH OVER</div>
+      <h2 id="resTitle">VICTORY</h2>
+      <p class="muted" id="resWinner"></p>
+      <table id="resTable"></table>
+      <button class="btn primary" id="resPrimary">BACK TO LOBBY</button>
+      <button class="btn ghost" id="resSecondary" hidden>MAIN MENU</button>
+    </div>
+  </section>
+
+  <!-- Modals -->
+  <div class="modal" id="mdlLeaderboard" hidden>
+    <div class="card narrow">
+      <button class="close" data-close aria-label="Close">×</button>
+      <h3>ALL-TIME LEADERBOARD</h3>
+      <table class="lb" id="lbTable"></table>
+    </div>
+  </div>
+  <div class="modal" id="mdlSettings" hidden>
+    <div class="card narrow">
+      <button class="close" data-close aria-label="Close">×</button>
+      <h3>SETTINGS</h3>
+      <label class="range">Mouse sensitivity <output id="oSens"></output><input type="range" id="setSens" min="0.2" max="3" step="0.05" /></label>
+      <label class="range">Field of view <output id="oFov"></output><input type="range" id="setFov" min="65" max="105" step="1" /></label>
+      <label class="range">Volume <output id="oVol"></output><input type="range" id="setVol" min="0" max="1" step="0.05" /></label>
+    </div>
+  </div>
 </div>
+
 <script type="module" src="/src/main.js"></script>
 </body>
 </html>

@@ -88,8 +88,13 @@ function moveWithCollision(p, dx, dz, r) {
   if (!blocked(p.x, p.z + dz, p.y, r)) p.z += dz;
 }
 
+// ---------- settings ----------
+const settings = Object.assign({ sens: 1, fov: 80, vol: 0.7 }, (() => { try { return JSON.parse(localStorage.getItem('hardline-settings')) || {}; } catch { return {}; } })());
+function saveSettings() { try { localStorage.setItem('hardline-settings', JSON.stringify(settings)); } catch {} if (masterGain) masterGain.gain.value = settings.vol; }
+
 // ---------- audio ----------
-let actx;
+let actx, masterGain;
+function out() { const a = audio(); if (!masterGain) { masterGain = a.createGain(); masterGain.gain.value = settings.vol; masterGain.connect(a.destination); } return masterGain; }
 function audio() { return actx || (actx = new (window.AudioContext || window.webkitAudioContext)()); }
 function noise(dur, vol, freq) {
   const a = audio(), n = Math.floor(a.sampleRate * dur), buf = a.createBuffer(1, n, a.sampleRate), d = buf.getChannelData(0);
@@ -97,13 +102,13 @@ function noise(dur, vol, freq) {
   const s = a.createBufferSource(); s.buffer = buf;
   const f = a.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq;
   const g = a.createGain(); g.gain.value = vol;
-  s.connect(f); f.connect(g); g.connect(a.destination); s.start();
+  s.connect(f); f.connect(g); g.connect(out()); s.start();
 }
 function tick(freq, dur = 0.07, vol = 0.12) {
   const a = audio(), o = a.createOscillator(), g = a.createGain();
   o.frequency.value = freq; o.type = 'square'; g.gain.setValueAtTime(vol, a.currentTime);
   g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + dur);
-  o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + dur);
+  o.connect(g); g.connect(out()); o.start(); o.stop(a.currentTime + dur);
 }
 const sfx = {
   shot: (w) => noise(w.scope ? 0.35 : 0.12, w.scope ? 0.6 : 0.35, w.scope ? 1800 : 3500),
@@ -147,7 +152,7 @@ function updateHud() {
   hud.hpfill.style.background = player.hp > 50 ? '#3dff8b' : player.hp > 25 ? '#ffd23d' : '#ff3b4e';
   hud.mag.textContent = weaponState[cur].ammo;
   hud.wname.textContent = WEAPONS[cur].name;
-  hud.score.innerHTML = `KILLS ${player.kills} &nbsp;·&nbsp; DEATHS ${player.deaths}`;
+  $('sK').textContent = player.kills; $('sD').textContent = player.deaths;
   hud.weapons.innerHTML = WEAPONS.map((w, i) => `<em class="${i === cur ? 'on' : ''}">${i + 1} ${w.name}</em>`).join('');
 }
 function feed(text, head) {
@@ -266,7 +271,7 @@ function damagePlayer(amount, from) {
   if (player.dead || gameOver) return;
   player.hp -= amount; hurtFlash(); sfx.hurt();
   if (player.hp <= 0) {
-    player.dead = true; player.deaths++; player.respawnT = 2.5; hud.dead.style.display = 'flex';
+    player.dead = true; player.deaths++; player.respawnT = 2.5; showDead(from.name);
     feed(`<b>${from.name}</b> eliminated you`);
     if (ads) ads = false;
   }
@@ -337,10 +342,10 @@ function switchWeapon(i) {
   updateHud();
 }
 function endGame() {
-  gameOver = true; document.exitPointerLock();
-  hud.overlay.querySelector('h1').innerHTML = 'YOU <b>WIN</b>';
-  hud.overlay.querySelector('p').innerHTML = `${player.kills} kills · ${player.deaths} deaths<br>Click to play again`;
-  hud.overlay.querySelector('.btn').textContent = 'PLAY AGAIN';
+  gameOver = true;
+  resultsActions = { primary: startBots, secondary: () => { mode = 'menu'; show('menu'); } };
+  const rows = [{ name: me.name || 'You', kills: player.kills, deaths: player.deaths }, ...bots.map((b) => ({ name: b.name, kills: '–', deaths: '–' }))];
+  showResults({ eyebrow: 'PRACTICE COMPLETE', title: 'VICTORY', win: true, sub: `You reached ${WIN_KILLS} kills`, rows, primary: 'PLAY AGAIN', secondary: 'MAIN MENU' });
 }
 function resetGame() {
   player.kills = player.deaths = 0; gameOver = false;
@@ -355,6 +360,7 @@ function respawnPlayer() {
 
 // ---------- input ----------
 addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement) return;
   keys[e.code] = true;
   if (e.code === 'KeyR') startReload();
   if (e.code === 'Digit1') switchWeapon(0);
@@ -372,69 +378,111 @@ addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('wheel', (e) => { if (locked) switchWeapon((cur + (e.deltaY > 0 ? 1 : 2)) % 3); });
 addEventListener('mousemove', (e) => {
   if (!locked) return;
-  const sens = ads ? (WEAPONS[cur].scope ? 0.0006 : 0.0012) : 0.0022;
+  const sens = (ads ? (WEAPONS[cur].scope ? 0.0006 : 0.0012) : 0.0022) * settings.sens;
   player.yaw -= e.movementX * sens;
   player.pitch = THREE.MathUtils.clamp(player.pitch - e.movementY * sens, -1.5, 1.5);
 });
+// ---------- screens ----------
+// mode: menu | lobby | joining | match | bots | results
+let mode = 'menu', fallbackLock = false;
+const SCREENS = { menu: 'scrMenu', lobby: 'scrLobby', joining: 'scrJoining', pause: 'scrPause', results: 'scrResults' };
+const playing = () => mode === 'match' || mode === 'bots';
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtTime = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+function show(screen) {
+  for (const [k, id] of Object.entries(SCREENS)) $(id).classList.toggle('on', k === screen);
+  hud.overlay.style.display = screen ? 'flex' : 'none';
+  hud.overlay.classList.toggle('clear', screen === 'pause');
+  $('hud').style.display = screen && screen !== 'pause' ? 'none' : 'block'; // HUD only in-game
+}
+function showDead(by) { $('deadBy').textContent = by ? `Eliminated by ${by}` : ''; hud.dead.style.display = 'flex'; }
+
+// ---------- pointer lock ----------
+function lockPointer() {
+  audio().resume();
+  // Fallback for embedded/preview contexts where pointer lock is unavailable: play without it (Esc pauses).
+  const fallback = () => { fallbackLock = true; locked = true; onLockChange(); };
+  try { Promise.resolve(renderer.domElement.requestPointerLock()).catch(fallback); } catch { fallback(); }
+}
+function onLockChange() {
+  if (locked) { if (playing()) show(null); return; }
+  mouseDown = false; ads = false; for (const k in keys) keys[k] = false;
+  if (playing()) { $('quit').textContent = mode === 'match' ? 'LEAVE MATCH' : 'QUIT TO MENU'; $('pauseNote').hidden = mode !== 'match'; show('pause'); }
+}
+document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === renderer.domElement; fallbackLock = false; onLockChange(); });
+addEventListener('keydown', (e) => { if (e.code === 'Escape' && fallbackLock && locked) { fallbackLock = false; locked = false; onLockChange(); } });
+
 // ---------- networking ----------
 const statusEl = $('status'), nameEl = $('name');
 nameEl.value = localStorage.getItem('hardline-name') || '';
 const WS_URL = import.meta.env.VITE_WS_URL || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:8080`;
 const HTTP_URL = WS_URL.replace(/^ws/, 'http');
-async function loadLeaderboard() {
-  try {
-    const rows = await (await fetch(HTTP_URL + '/leaderboard')).json();
-    if (!rows.length) { $('lb').innerHTML = ''; return; }
-    const esc = (s) => String(s).replace(/[<>&"]/g, '');
-    $('lb').innerHTML = '<h3>ALL-TIME TOP 10</h3>' + rows.map((r, i) => `<div><span>${i + 1}. ${esc(r.name)}</span><span>${r.kills || 0} K · ${r.headshots || 0} HS</span></div>`).join('');
-  } catch { $('lb').innerHTML = ''; }
-}
-loadLeaderboard();
+let me = { name: '', profile: null }, lobbyState = { online: [], matches: [] }, matchEndsAt = 0, closingOnPurpose = false;
 function net(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); }
 
-function addRemote(info) {
-  if (remotes.has(info.id)) return;
-  const r = makeBot(info.id); r.isRemote = true; r.name = info.name; r.id = info.id;
-  r.alive = !!info.alive; r.group.visible = r.alive;
-  r.pos.set(info.x || 0, info.y || 0, info.z || 0); r.t = r.pos.clone(); r.ty = info.yaw || 0;
-  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
-  const g = c.getContext('2d'); g.font = 'bold 34px monospace'; g.textAlign = 'center';
-  g.lineWidth = 6; g.strokeStyle = '#000'; g.strokeText(info.name, 128, 42); g.fillStyle = '#fff'; g.fillText(info.name, 128, 42);
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true }));
-  sp.scale.set(1.6, 0.4, 1); sp.position.y = 2.3; r.group.add(sp);
-  remotes.set(info.id, r);
+function connect() {
+  statusEl.textContent = 'Connecting…';
+  closingOnPurpose = false;
+  ws = new WebSocket(WS_URL);
+  ws.onopen = () => net({ t: 'hello', name: nameEl.value.trim() || 'Player' });
+  ws.onmessage = (e) => { try { onMessage(JSON.parse(e.data)); } catch (err) { console.error(err); } };
+  ws.onerror = () => { statusEl.textContent = `Could not reach the game server. Try again in a moment.`; };
+  ws.onclose = () => {
+    const wasIn = myId !== null;
+    ws = null; myId = null; cleanupMatch();
+    if (closingOnPurpose) return;
+    if (mode !== 'bots' && mode !== 'menu') { mode = 'menu'; document.exitPointerLock(); show('menu'); }
+    if (wasIn) statusEl.textContent = 'Disconnected from server.';
+  };
 }
-function removeRemote(id) { const r = remotes.get(id); if (r) { scene.remove(r.group); remotes.delete(id); } }
-function updateRemotes(dt) {
-  const k = Math.min(1, dt * 14);
-  for (const r of remotes.values()) {
-    if (r.alive) {
-      r.pos.lerp(r.t, k);
-      let d = ((r.ty - r.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI; r.yaw += d * k;
-      r.group.rotation.set(0, r.yaw, 0);
-    } else {
-      r.deathT += dt; r.group.rotation.x = -Math.min(Math.PI / 2, r.deathT * 5);
-      if (r.deathT > 1.2) r.group.visible = false;
-    }
-  }
+function disconnect() { if (ws) { closingOnPurpose = true; ws.close(); } }
+
+function cleanupMatch() {
+  online = false;
+  for (const id of [...remotes.keys()]) removeRemote(id);
+  board = []; hud.dead.style.display = 'none'; $('board').style.display = 'none';
 }
-function renderBoard() {
-  const rows = [...board].sort((a, b) => b.k - a.k || a.d - b.d);
-  $('board').innerHTML = '<table><tr><th>PLAYER</th><th>K</th><th>D</th></tr>' +
-    rows.map(p => `<tr class="${p.id === myId ? 'me' : ''}"><td>${p.name.replace(/[<>&]/g, '')}</td><td>${p.k}</td><td>${p.d}</td></tr>`).join('') + '</table>';
-  const me = board.find(p => p.id === myId);
-  if (me) { player.kills = me.k; player.deaths = me.d; updateHud(); }
-}
-const nameOf = (id) => (id === myId ? 'You' : remotes.get(id)?.name || '???');
-let bannerT;
-function banner(text, ms) { hud.dead.textContent = text; hud.dead.style.display = 'flex'; clearTimeout(bannerT); bannerT = setTimeout(() => { if (!player.dead) hud.dead.style.display = 'none'; hud.dead.textContent = 'YOU DIED'; }, ms); }
 
 function onMessage(m) {
+  const inMatch = mode === 'match';
   switch (m.t) {
-    case 'welcome':
-      myId = m.id; board = m.scores; m.players.forEach(addRemote); renderBoard();
-      player.pos.set(m.spawn.x, 0, m.spawn.z); player.vel.set(0, 0, 0); player.hp = 100; player.dead = false; updateHud();
-      statusEl.textContent = ''; break;
+    case 'hello':
+      myId = m.id; me.name = m.name; me.profile = m.profile;
+      $('chatLog').innerHTML = ''; m.chat.forEach(addChat);
+      renderProfile(); statusEl.textContent = '';
+      if (mode === 'menu') { mode = 'lobby'; show('lobby'); }
+      break;
+    case 'lobby': lobbyState = m; renderLobby(); break;
+    case 'chat': addChat(m); break;
+    case 'lobbyReturn': me.profile = m.profile; renderProfile(); break;
+    case 'error':
+      addChat({ text: m.message, sys: true });
+      if (mode === 'menu') statusEl.textContent = m.message;
+      if (mode === 'joining') { mode = 'lobby'; document.exitPointerLock(); show('lobby'); }
+      break;
+    case 'matchStart': startOnlineMatch(m); break;
+    case 'matchEnd': if (inMatch) showOnlineResults(m); break;
+    default: if (inMatch) onMatchMessage(m);
+  }
+}
+
+function startOnlineMatch(m) {
+  cleanupMatch();
+  mode = 'match'; online = true; myId = m.id;
+  bots.forEach((b) => { b.alive = false; b.group.visible = false; });
+  m.players.forEach(addRemote);
+  board = m.scores; renderBoard();
+  player.pos.set(m.spawn.x, 0, m.spawn.z); player.vel.set(0, 0, 0); player.hp = 100; player.dead = false;
+  player.yaw = Math.atan2(m.spawn.x, m.spawn.z); player.pitch = 0; // face the centre
+  weaponState.forEach((s, i) => (s.ammo = WEAPONS[i].mag)); reloadT = 0; hud.reload.classList.remove('on');
+  matchEndsAt = Date.now() + m.msLeft;
+  hud.score.classList.remove('bots');
+  updateHud();
+  if (locked) show(null); else onLockChange();
+}
+
+function onMatchMessage(m) {
+  switch (m.t) {
     case 'respawn':
       if (m.id === myId) {
         player.pos.set(m.x, 0, m.z); player.vel.set(0, 0, 0); player.hp = 100; player.dead = false; reloadT = 0;
@@ -442,8 +490,8 @@ function onMessage(m) {
         hud.dead.style.display = 'none'; updateHud();
       } else { const r = remotes.get(m.id); if (r) { r.alive = true; r.deathT = 0; r.group.visible = true; r.group.rotation.set(0, 0, 0); r.pos.set(m.x, 0, m.z); r.t.set(m.x, 0, m.z); } }
       break;
-    case 'join': addRemote({ id: m.id, name: m.name, alive: true, x: m.x, z: m.z }); feed(`<b>${m.name}</b> joined`); break;
-    case 'leave': { const r = remotes.get(m.id); if (r) feed(`<b>${r.name}</b> left`); removeRemote(m.id); break; }
+    case 'join': addRemote({ id: m.id, name: m.name, alive: true, x: m.x, z: m.z }); feed(`<b>${esc(m.name)}</b> joined`); break;
+    case 'leave': { const r = remotes.get(m.id); if (r) feed(`<b>${esc(r.name)}</b> left`); removeRemote(m.id); break; }
     case 's':
       for (const [id, x, y, z, yaw] of m.p) { const r = remotes.get(id); if (r && r.alive) { r.t.set(x, y, z); r.ty = yaw; } }
       break;
@@ -456,61 +504,167 @@ function onMessage(m) {
     }
     case 'damage': player.hp = m.hp; hurtFlash(); sfx.hurt(); updateHud(); break;
     case 'kill': {
-      feed(`<b>${nameOf(m.killer)}</b> ▸ <b>${nameOf(m.victim)}</b>`, m.head);
-      if (m.victim === myId) { player.dead = true; player.hp = 0; ads = false; hud.dead.textContent = 'YOU DIED'; hud.dead.style.display = 'flex'; updateHud(); }
+      feed(`<b>${esc(nameOf(m.killer))}</b> ▸ <b>${esc(nameOf(m.victim))}</b>`, m.head);
+      if (m.victim === myId) { player.dead = true; player.hp = 0; ads = false; showDead(nameOf(m.killer)); updateHud(); }
       else { const r = remotes.get(m.victim); if (r) { r.alive = false; r.deathT = 0; } }
       break;
     }
     case 'scores': board = m.s; renderBoard(); break;
-    case 'round': banner(`${m.winner.toUpperCase()} WINS`, 5000); break;
-    case 'full': statusEl.textContent = 'Server full'; break;
   }
 }
-function connect() {
-  statusEl.textContent = 'Connecting…';
-  ws = new WebSocket(WS_URL);
-  ws.onopen = () => net({ t: 'join', name: nameEl.value.trim() || 'Player' });
-  ws.onmessage = (e) => { try { onMessage(JSON.parse(e.data)); } catch (err) { console.error(err); } };
-  ws.onclose = () => {
-    if (!online) return;
-    online = false; if (myId !== null) statusEl.textContent = 'Disconnected from server';
-    locked = false; hud.overlay.style.display = 'flex'; document.exitPointerLock(); cleanupOnline();
-  };
-  ws.onerror = () => { statusEl.textContent = `Could not reach server (${WS_URL}). Run: npm run server`; };
-  online = true;
-}
-function cleanupOnline() {
-  for (const id of [...remotes.keys()]) removeRemote(id);
-  ws = null; myId = null; board = []; hud.dead.style.display = 'none';
-}
-function goOffline() { if (ws) { const w = ws; online = false; w.close(); cleanupOnline(); } }
 
-function lockPointer() {
-  audio().resume();
-  // Fallback for embedded/preview contexts where pointer lock is unavailable: play without it.
-  const fallback = () => { locked = true; hud.overlay.style.display = 'none'; };
-  try { Promise.resolve(renderer.domElement.requestPointerLock()).catch(fallback); } catch { fallback(); }
+// ---------- remote players ----------
+function addRemote(info) {
+  if (remotes.has(info.id)) return;
+  const r = makeBot(info.id); r.isRemote = true; r.name = info.name; r.id = info.id;
+  r.alive = !!info.alive; r.group.visible = r.alive;
+  r.pos.set(info.x || 0, info.y || 0, info.z || 0); r.t = r.pos.clone(); r.ty = info.yaw || 0;
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+  const g = c.getContext('2d'); g.font = '700 30px Inter, sans-serif'; g.textAlign = 'center';
+  g.lineWidth = 6; g.strokeStyle = 'rgba(0,0,0,.85)'; g.strokeText(info.name, 128, 42); g.fillStyle = '#fff'; g.fillText(info.name, 128, 42);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true }));
+  sp.scale.set(1.6, 0.4, 1); sp.position.y = 2.3; r.group.add(sp);
+  remotes.set(info.id, r);
 }
+function removeRemote(id) { const r = remotes.get(id); if (r) { scene.remove(r.group); remotes.delete(id); } }
+function updateRemotes(dt) {
+  const k = Math.min(1, dt * 14);
+  for (const r of remotes.values()) {
+    if (r.alive) {
+      r.pos.lerp(r.t, k);
+      const d = ((r.ty - r.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI; r.yaw += d * k;
+      r.group.rotation.set(0, r.yaw, 0);
+    } else {
+      r.deathT += dt; r.group.rotation.x = -Math.min(Math.PI / 2, r.deathT * 5);
+      if (r.deathT > 1.2) r.group.visible = false;
+    }
+  }
+}
+const nameOf = (id) => (id === myId ? 'You' : remotes.get(id)?.name || '???');
+
+// ---------- rendering of menus ----------
+function renderBoard() {
+  const rows = [...board].sort((a, b) => b.k - a.k || a.d - b.d);
+  $('board').innerHTML = '<h3>SCOREBOARD</h3><table><tr><th>#</th><th>PLAYER</th><th>K</th><th>D</th></tr>' +
+    rows.map((p, i) => `<tr class="${p.id === myId ? 'me' : ''}"><td>${i + 1}</td><td>${esc(p.name)}</td><td>${p.k}</td><td>${p.d}</td></tr>`).join('') + '</table>';
+  const mine = board.find((p) => p.id === myId);
+  if (mine) { player.kills = mine.k; player.deaths = mine.d; updateHud(); }
+}
+function renderProfile() {
+  const p = me.profile || {};
+  const k = p.kills || 0, d = p.deaths || 0;
+  $('tK').textContent = k; $('tD').textContent = d;
+  const stats = [['KILLS', k], ['DEATHS', d], ['K/D', d ? (k / d).toFixed(2) : k.toFixed(2)], ['HEADSHOTS', p.headshots || 0], ['WINS', p.wins || 0]];
+  $('myStats').innerHTML = stats.map(([l, v]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join('') +
+    (me.name === 'Player' ? '<p class="muted" style="grid-column:1/-1;font-size:13px">Enter a name on the main menu to save your stats.</p>' : '');
+}
+function renderLobby() {
+  const { online: list, matches } = lobbyState;
+  $('onlineCount').textContent = list.length;
+  $('onlineList').innerHTML = list.map((p) => `<li class="${p.name === me.name ? 'me' : ''}"><span class="dot ${p.inMatch ? 'busy' : ''}"></span>${esc(p.name)}<span class="tag">${p.inMatch ? 'IN MATCH' : 'LOBBY'}</span></li>`).join('');
+  $('matchCount').textContent = matches.length;
+  $('matchList').innerHTML = matches.length
+    ? matches.map((m) => `<div class="match"><div class="info"><div class="name">ARENA #${m.id}</div>
+        <div class="meta">${m.players}/${m.max} players · ${fmtTime(m.msLeft)} left${m.leader ? ` · leader ${esc(m.leader)}` : ''}</div>
+        <div class="bar"><i style="width:${(m.players / m.max) * 100}%"></i></div></div>
+        <button class="btn small" data-join="${m.id}" ${m.players >= m.max ? 'disabled' : ''}>JOIN</button></div>`).join('')
+    : '<div class="empty">No matches running. Hit START MATCH to open an arena.</div>';
+  $('lobbyWho').textContent = `Playing as ${me.name}`;
+}
+function addChat(m) {
+  const log = $('chatLog'), d = document.createElement('div');
+  d.className = 'm' + (m.sys ? ' sys' : '');
+  if (!m.sys) { const b = document.createElement('b'); b.textContent = m.name; d.append(b); }
+  d.append(document.createTextNode(m.text));
+  log.append(d);
+  while (log.children.length > 100) log.firstChild.remove();
+  log.scrollTop = log.scrollHeight;
+}
+
+function showOnlineResults(m) {
+  resultsActions = { primary: goLobby };
+  const won = m.winner && m.winner === me.name;
+  showResults({
+    eyebrow: { kills: 'KILL LIMIT REACHED', time: 'TIME UP', shutdown: 'SERVER RESTARTING' }[m.reason] || 'MATCH OVER',
+    title: won ? 'VICTORY' : 'MATCH OVER', win: won,
+    sub: m.winner ? `${m.winner} wins the match` : 'No winner',
+    rows: m.results, primary: 'BACK TO LOBBY', secondary: null,
+  });
+}
+let resultsActions = {};
+function showResults({ eyebrow, title, win, sub, rows, primary, secondary }) {
+  cleanupMatch();
+  mode = 'results';
+  document.exitPointerLock();
+  $('resReason').textContent = eyebrow;
+  $('resTitle').textContent = title; $('resTitle').className = win ? 'win' : '';
+  $('resWinner').textContent = sub;
+  $('resTable').innerHTML = '<tr><th>#</th><th>PLAYER</th><th>K</th><th>D</th><th>HS</th></tr>' +
+    rows.map((r, i) => `<tr class="${r.name === me.name ? 'me' : ''}"><td>${i + 1}</td><td>${esc(r.name)}</td><td>${r.kills}</td><td>${r.deaths}</td><td>${r.headshots ?? '–'}</td></tr>`).join('');
+  $('resPrimary').textContent = primary;
+  $('resSecondary').hidden = !secondary; if (secondary) $('resSecondary').textContent = secondary;
+  show('results');
+}
+
+// ---------- menu actions ----------
+function goMenu() { disconnect(); cleanupMatch(); mode = 'menu'; document.exitPointerLock(); show('menu'); }
+function goLobby() { mode = 'lobby'; document.exitPointerLock(); renderLobby(); show('lobby'); }
+function enterMatch(matchId) {
+  lockPointer();
+  mode = 'joining'; show('joining');
+  net(matchId ? { t: 'joinMatch', matchId } : { t: 'play' });
+}
+function startBots() {
+  disconnect(); cleanupMatch();
+  mode = 'bots'; me.name = nameEl.value.trim() || 'You';
+  hud.score.classList.add('bots');
+  resetGame(); lockPointer();
+}
+
 $('playOnline').addEventListener('click', () => {
   localStorage.setItem('hardline-name', nameEl.value.trim());
-  bots.forEach(b => { b.alive = false; b.group.visible = false; });
-  if (!online) { player.kills = player.deaths = 0; player.dead = false; player.hp = 100; connect(); updateHud(); }
-  lockPointer();
+  if (ws && ws.readyState === 1) return goLobby();
+  connect();
 });
-$('playBots').addEventListener('click', () => {
-  if (online || ws) { goOffline(); resetGame(); } else if (gameOver) resetGame();
-  statusEl.textContent = '';
-  lockPointer();
+nameEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('playOnline').click(); });
+$('playBots').addEventListener('click', startBots);
+$('leaveLobby').addEventListener('click', goMenu);
+$('startMatch').addEventListener('click', () => enterMatch(null));
+$('matchList').addEventListener('click', (e) => { const b = e.target.closest('[data-join]'); if (b && !b.disabled) enterMatch(+b.dataset.join); });
+$('chatForm').addEventListener('submit', (e) => { e.preventDefault(); const v = $('chatInput').value.trim(); if (v) net({ t: 'chat', text: v }); $('chatInput').value = ''; });
+$('resume').addEventListener('click', lockPointer);
+$('quit').addEventListener('click', () => {
+  if (mode === 'match') { net({ t: 'leaveMatch' }); cleanupMatch(); goLobby(); }
+  else { mode = 'menu'; show('menu'); }
 });
-addEventListener('keydown', (e) => { if (e.code === 'Tab') { e.preventDefault(); if (online) { $('board').style.display = 'block'; } } });
+$('resPrimary').addEventListener('click', () => { if (resultsActions.primary) resultsActions.primary(); else if (ws) goLobby(); else { mode = 'menu'; show('menu'); } });
+$('resSecondary').addEventListener('click', () => resultsActions.secondary?.());
+
+// top bar: leaderboard, settings, fullscreen
+function openModal(id) { $(id).hidden = false; }
+document.querySelectorAll('.modal').forEach((m) => m.addEventListener('click', (e) => { if (e.target === m || e.target.closest('[data-close]')) m.hidden = true; }));
+$('btnLeaderboard').addEventListener('click', async () => {
+  openModal('mdlLeaderboard');
+  const t = $('lbTable'); t.innerHTML = '<tr><td class="muted">Loading…</td></tr>';
+  try {
+    const rows = await (await fetch(HTTP_URL + '/leaderboard')).json();
+    t.innerHTML = rows.length
+      ? '<tr><th>#</th><th>PLAYER</th><th>K</th><th>D</th><th>HS</th><th>W</th></tr>' + rows.map((r, i) => `<tr class="${r.name === me.name ? 'me' : ''}"><td>${i + 1}</td><td>${esc(r.name)}</td><td>${r.kills || 0}</td><td>${r.deaths || 0}</td><td>${r.headshots || 0}</td><td>${r.wins || 0}</td></tr>`).join('')
+      : '<tr><td class="muted">No games recorded yet.</td></tr>';
+  } catch { t.innerHTML = '<tr><td class="muted">Leaderboard unavailable (server offline).</td></tr>'; }
+});
+$('btnSettings').addEventListener('click', () => openModal('mdlSettings'));
+$('btnFullscreen').addEventListener('click', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()));
+for (const [id, key, fmt] of [['setSens', 'sens', (v) => v.toFixed(2) + '×'], ['setFov', 'fov', (v) => v + '°'], ['setVol', 'vol', (v) => Math.round(v * 100) + '%']]) {
+  const input = $(id), out = $('o' + id.slice(3));
+  input.value = settings[key]; out.textContent = fmt(settings[key]);
+  input.addEventListener('input', () => { settings[key] = +input.value; out.textContent = fmt(settings[key]); saveSettings(); });
+}
+
+addEventListener('keydown', (e) => { if (e.code === 'Tab' && mode === 'match') { e.preventDefault(); $('board').style.display = 'block'; } });
 addEventListener('keyup', (e) => { if (e.code === 'Tab') $('board').style.display = 'none'; });
-document.addEventListener('pointerlockchange', () => {
-  locked = document.pointerLockElement === renderer.domElement;
-  hud.overlay.style.display = locked ? 'none' : 'flex';
-  if (!locked) loadLeaderboard();
-  if (!locked) { mouseDown = false; ads = false; for (const k in keys) keys[k] = false; }
-});
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+show('menu');
 
 // ---------- player update ----------
 function updatePlayer(dt) {
@@ -551,17 +705,24 @@ const clock = new THREE.Clock();
 let bob = 0;
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
-  if (locked) { updatePlayer(dt); if (!online) updateBots(dt); }
+  if (locked && playing()) { updatePlayer(dt); if (mode === 'bots') updateBots(dt); }
   if (online) { updateRemotes(dt); sendT -= dt; if (sendT <= 0) { sendT = 0.05; if (!player.dead) net({ t: 'state', x: +player.pos.x.toFixed(2), y: +player.pos.y.toFixed(2), z: +player.pos.z.toFixed(2), yaw: +player.yaw.toFixed(3), pitch: +player.pitch.toFixed(3), w: cur }); } }
 
   const w = WEAPONS[cur];
-  const targetFov = ads ? w.fov : 80;
+  const targetFov = ads ? w.fov : settings.fov;
   camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 14); camera.updateProjectionMatrix();
   const scoped = ads && w.scope && camera.fov < 30;
   hud.scope.style.display = scoped ? 'block' : 'none';
   gun.visible = !scoped && !player.dead;
   document.getElementById('crosshair').style.display = scoped ? 'none' : 'block';
 
+  if (mode === 'match') { const ms = matchEndsAt - Date.now(); const el = $('sTime'); el.textContent = fmtTime(ms); el.classList.toggle('low', ms < 60000); }
+  if (!playing()) { // menus: slow orbit over the arena
+    const t = performance.now() / 1000 * 0.06;
+    camera.position.set(Math.sin(t) * 40, 17, Math.cos(t) * 40); camera.lookAt(0, 1, 0);
+    gun.visible = false;
+    renderer.render(scene, camera); requestAnimationFrame(frame); return;
+  }
   bob += Math.hypot(player.vel.x, player.vel.z) * dt * 1.6;
   const walking = player.grounded && Math.hypot(player.vel.x, player.vel.z) > 1;
   camera.position.set(player.pos.x, player.pos.y + EYE + (walking ? Math.sin(bob * 2) * 0.03 : 0) - (player.dead ? 1.2 : 0), player.pos.z);
