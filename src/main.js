@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { createGraphics, defaultQuality } from './gfx/renderer.js';
+import { buildArena } from './gfx/world.js';
+import { buildCharacter, buildViewmodels } from './gfx/models.js';
+import { createEffects, createMuzzleFlash } from './gfx/effects.js';
 
 // ---------- config ----------
 const WIN_KILLS = 25;
@@ -15,64 +19,27 @@ const WEAPONS = [
 ];
 
 // ---------- renderer / scene ----------
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-renderer.setSize(innerWidth, innerHeight);
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-document.body.prepend(renderer.domElement);
-
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x8fc3ff);
-scene.fog = new THREE.Fog(0x8fc3ff, 35, 90);
-const camera = new THREE.PerspectiveCamera(80, innerWidth / innerHeight, 0.05, 200);
+const camera = new THREE.PerspectiveCamera(80, innerWidth / innerHeight, 0.05, 260);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
-
-scene.add(new THREE.HemisphereLight(0xdfeeff, 0x445566, 1.1));
-const sun = new THREE.DirectionalLight(0xffffff, 2.2);
-sun.position.set(25, 40, 15);
-sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 120 });
-scene.add(sun);
-
-function gridTexture(base, line) {
-  const c = document.createElement('canvas'); c.width = c.height = 128;
-  const g = c.getContext('2d');
-  g.fillStyle = base; g.fillRect(0, 0, 128, 128);
-  g.strokeStyle = line; g.lineWidth = 3; g.strokeRect(0, 0, 128, 128);
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
+const gfx = createGraphics(scene, camera);
+const renderer = gfx.renderer;
 
 // ---------- map ----------
-const floorTex = gridTexture('#d9dde3', '#aab1bc'); floorTex.repeat.set(ARENA * 2 / 2, ARENA * 2 / 2);
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(ARENA * 2, ARENA * 2), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 1 }));
-floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
-
-const boxes = [];      // collision AABBs {minX,maxX,minZ,maxZ,top}
-const wallMeshes = []; // raycast targets
-const palette = [0x5b6b86, 0x7a5b86, 0x865b5b, 0x5b8672, 0x86805b];
-function addBox(x, z, w, h, d, color, y0 = 0) {
-  const tex = gridTexture('#ffffff', '#00000033'); tex.repeat.set(Math.max(1, w / 2), Math.max(1, h / 2));
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, map: tex, roughness: 0.9 }));
-  m.position.set(x, y0 + h / 2, z); m.castShadow = m.receiveShadow = true;
-  scene.add(m); wallMeshes.push(m);
-  boxes.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, top: y0 + h });
-}
-const T = ARENA, WT = 1;
-addBox(0, -T, T * 2 + 2, 7, WT, 0x39414f); addBox(0, T, T * 2 + 2, 7, WT, 0x39414f);
-addBox(-T, 0, WT, 7, T * 2 + 2, 0x39414f); addBox(T, 0, WT, 7, T * 2 + 2, 0x39414f);
-// cover layout: [x, z, w, h, d]
-[
+// cover layout: [x, z, w, h, d]  (looks are decided in gfx/world.js)
+const COVER = [
   [0, 0, 6, 1.4, 6], [0, 0, 2.5, 3.2, 2.5],
   [-12, -8, 8, 2.2, 1.2], [12, 8, 8, 2.2, 1.2], [-12, 10, 1.2, 2.2, 8], [12, -10, 1.2, 2.2, 8],
   [-20, 0, 3, 3, 3], [20, 0, 3, 3, 3], [0, -20, 3, 3, 3], [0, 20, 3, 3, 3],
   [-7, 18, 4, 1.2, 2], [7, -18, 4, 1.2, 2], [-22, -20, 5, 2, 5], [22, 20, 5, 2, 5],
   [-22, 20, 2, 4, 2], [22, -20, 2, 4, 2], [-6, -9, 1.5, 1.5, 1.5], [6, 9, 1.5, 1.5, 1.5],
-].forEach((b, i) => addBox(b[0], b[1], b[2], b[3], b[4], palette[i % palette.length]));
+];
+const arena = buildArena(scene, renderer, { half: ARENA, wallHeight: 7, cover: COVER });
+const boxes = arena.boxes;      // collision AABBs {minX,maxX,minZ,maxZ,top}
+const wallMeshes = arena.meshes; // raycast targets
+gfx.setSun(arena.sun);
+const fx = createEffects(scene);
 
 // ---------- collision ----------
 function overlaps(b, x, z, r) { return x + r > b.minX && x - r < b.maxX && z + r > b.minZ && z - r < b.maxZ; }
@@ -92,6 +59,8 @@ function moveWithCollision(p, dx, dz, r) {
 
 // ---------- settings ----------
 const settings = Object.assign({ sens: 1, fov: 80, vol: 0.7, dmgNumbers: true }, (() => { try { return JSON.parse(localStorage.getItem('hardline-settings')) || {}; } catch { return {}; } })());
+settings.gfx ??= defaultQuality();
+gfx.setQuality(settings.gfx);
 function saveSettings() { try { localStorage.setItem('hardline-settings', JSON.stringify(settings)); } catch {} if (masterGain) masterGain.gain.value = settings.vol; }
 
 // ---------- audio ----------
@@ -136,14 +105,11 @@ const sfx = {
 
 // ---------- viewmodel ----------
 const gun = new THREE.Group();
-const gunBody = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.1, 0.5), new THREE.MeshStandardMaterial({ color: 0x2b2f3a }));
-const gunBarrel = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, 0.3), new THREE.MeshStandardMaterial({ color: 0x15171c }));
-gunBarrel.position.set(0, 0.02, -0.35);
-// shotgun pump: slides back and forward after each shot
-const pump = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.055, 0.17), new THREE.MeshStandardMaterial({ color: 0x3b2716 }));
-pump.position.set(0, -0.04, -0.32); pump.visible = false;
-const flash = new THREE.PointLight(0xffc36b, 0, 6); flash.position.set(0, 0.02, -0.7);
-gun.add(gunBody, gunBarrel, pump, flash);
+const viewmodels = buildViewmodels();
+viewmodels.forEach((m) => { m.visible = false; gun.add(m); });
+const pump = viewmodels[3].userData.pump, PUMP_Z = pump.position.z;
+const flash = new THREE.PointLight(0xffc36b, 0, 7, 1.6); gun.add(flash);
+const muzzleFlash = createMuzzleFlash(); gun.add(muzzleFlash.sprite);
 // gunRig carries the weapon-switch motion; gun itself keeps aim/recoil/bob, so the two never fight
 const gunRig = new THREE.Group();
 gunRig.add(gun);
@@ -151,13 +117,12 @@ camera.add(gunRig);
 let shownModel = 0, gunLower = 0, pumpT = 9;
 const SWITCH_DOWN = 0.14, SWITCH_UP = 0.24; // seconds to lower the old gun / raise the new one
 function applyModel(i) {
-  const w = WEAPONS[i]; shownModel = i;
-  gunBody.material.color.setHex(w.color);
-  gunBody.scale.z = w.len / 0.5; gunBarrel.position.z = -0.1 - w.len * 0.5;
-  const bore = w.bore || 1; gunBarrel.scale.set(bore, bore, 1);
-  pump.visible = !!w.pellets; pumpT = 9;
+  shownModel = i; pumpT = 9;
+  viewmodels.forEach((m, j) => (m.visible = j === i));
+  const z = viewmodels[i].userData.muzzleZ;
+  flash.position.set(0, 0.02, z - 0.05); muzzleFlash.sprite.position.set(0, 0.015, z - 0.04);
 }
-const GUN_HIP = new THREE.Vector3(0.24, -0.22, -0.45), GUN_ADS = new THREE.Vector3(0, -0.12, -0.4);
+const GUN_HIP = new THREE.Vector3(0.2, -0.2, -0.52), GUN_ADS = new THREE.Vector3(0, -0.058, -0.42); // ADS lines the sights up with the screen centre
 gun.position.copy(GUN_HIP);
 
 // ---------- state ----------
@@ -377,7 +342,7 @@ function makeTag(name) {
   canvas.width = TAG_W; canvas.height = TAG_H;
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false }));
   sprite.scale.set(1.5, 1.5 * TAG_H / TAG_W, 1);
   sprite.position.y = 2.25;
   const tag = { sprite, canvas, ctx: canvas.getContext('2d'), tex, name, hp: 100, shown: 100, ghost: 100, ghostHold: 0 };
@@ -426,22 +391,19 @@ function updateEnemyTags(dt) {
   for (const e of enemies) {
     e.tag.sprite.visible = e.alive;
     if (e.alive) updateTag(e.tag, e.hp, dt);
+    // walk cycle from how far the character moved this frame
+    const speed = dt > 0 ? Math.hypot(e.pos.x - e.last.x, e.pos.z - e.last.z) / dt : 0;
+    e.last.copy(e.pos);
+    e.model.animate(dt, e.alive ? Math.min(speed, 12) : 0);
   }
 }
 
 const FIGURE_COLORS = [0xd9473f, 0xd98a3f, 0xb43fd9, 0x3fa3d9, 0x3fd98a, 0xd9d03f];
 function makeBot(i) {
-  const g = new THREE.Group();
-  const color = FIGURE_COLORS[i % 6];
-  const legs = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.8, 0.3), botMatBody(0x222831)); legs.position.y = 0.4;
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.75, 0.38), botMatBody(color)); body.position.y = 1.15;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 12), botMatBody(0xf2c9a0)); head.position.y = 1.7;
-  const gunM = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 0.5), botMatBody(0x15171c)); gunM.position.set(0.3, 1.2, -0.3);
-  [legs, body, head, gunM].forEach(m => (m.castShadow = true));
-  body.userData = { head: false }; head.userData = { head: true }; legs.userData = { head: false };
-  g.add(legs, body, head, gunM);
+  const model = buildCharacter(FIGURE_COLORS[i % 6]);
+  const g = model.group, [legs, body, head] = model.hitMeshes;
   scene.add(g);
-  const bot = { id: i, group: g, hitMeshes: [legs, body, head], pos: g.position, hp: 100, alive: true, yaw: 0, strafe: 1, strafeT: 0, shootCd: 1 + Math.random(), respawnT: 0, deathT: 0, name: 'BOT-' + (i + 1) };
+  const bot = { id: i, group: g, model, hitMeshes: [legs, body, head], pos: g.position, hp: 100, alive: true, yaw: 0, strafe: 1, strafeT: 0, shootCd: 1 + Math.random(), respawnT: 0, deathT: 0, name: 'BOT-' + (i + 1), last: new THREE.Vector3() };
   [legs, body, head].forEach(m => (m.userData.bot = bot));
   bot.tag = makeTag(bot.name);
   g.add(bot.tag.sprite);
@@ -470,13 +432,10 @@ function lineOfSight(from, to) {
 }
 function addTracer(a, b, color = 0xffe9a0, life = 0.07) {
   const geo = new THREE.BufferGeometry().setFromPoints([a, b]);
-  const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color, transparent: true }));
+  const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
   scene.add(line); tracers.push({ line, life, max: life });
 }
-function impact(p, n) {
-  const m = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), new THREE.MeshBasicMaterial({ color: 0xfff1b0, transparent: true }));
-  m.position.copy(p).addScaledVector(n, 0.02); scene.add(m); tracers.push({ mesh: m, life: 0.25, max: 0.25 });
-}
+const impact = (p, n) => fx.impact(p, n);
 
 const _eye = new THREE.Vector3(), _tgt = new THREE.Vector3();
 function updateBots(dt) {
@@ -586,6 +545,7 @@ function fire() {
     const head = hit.head > 0, dmg = w.dmg * (hit.body + hit.head * 2); // same formula the server applies
     hitmarker(head); head ? sfx.head() : sfx.hit();
     spawnDamage(hit.point, dmg, head);
+    fx.hitPuff(hit.point); enemy.model.flash();
     if (enemy.isRemote) net({ t: 'hit', id: enemy.id, w: cur, head, n: hit.body, hn: hit.head });
     else damageBot(enemy, dmg, head);
   }
@@ -594,7 +554,7 @@ function fire() {
   kick = 1; recoilPitch += w.kick * (ads ? 0.6 : 1);
   player.pitch += w.kick * (ads ? 0.5 : 1);
   player.yaw += (Math.random() - 0.5) * w.kick * 0.5;
-  flash.intensity = w.pellets ? 9 : 6;
+  flash.intensity = w.pellets ? 9 : 6; muzzleFlash.fire(!!w.pellets || !!w.scope);
   if (w.pellets && st.ammo > 0) { pumpT = 0; setTimeout(sfx.pump, 160); }
   if (st.ammo === 0) startReload();
   updateHud();
@@ -998,12 +958,20 @@ for (const [id, key, fmt] of [['setSens', 'sens', (v) => v.toFixed(2) + '×'], [
   input.addEventListener('input', () => { settings[key] = +input.value; out.textContent = fmt(settings[key]); saveSettings(); });
 }
 
+function renderGfxSetting() {
+  for (const b of $('setGfx').children) { const on = b.dataset.q === settings.gfx; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }
+}
+renderGfxSetting();
+$('setGfx').addEventListener('click', (e) => {
+  const q = e.target.closest('[data-q]')?.dataset.q; if (!q || q === settings.gfx) return;
+  settings.gfx = q; saveSettings(); gfx.setQuality(q); renderGfxSetting();
+});
 $('setDmg').checked = settings.dmgNumbers;
 $('setDmg').addEventListener('change', () => { settings.dmgNumbers = $('setDmg').checked; saveSettings(); if (!settings.dmgNumbers) clearDamageNumbers(); });
 
 addEventListener('keydown', (e) => { if (e.code === 'Tab' && mode === 'match') { e.preventDefault(); $('board').style.display = 'block'; } });
 addEventListener('keyup', (e) => { if (e.code === 'Tab') $('board').style.display = 'none'; });
-addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+addEventListener('resize', () => gfx.resize());
 show('menu');
 
 // ---------- player update ----------
@@ -1061,7 +1029,7 @@ function frame() {
     const t = performance.now() / 1000 * 0.06;
     camera.position.set(Math.sin(t) * 40, 17, Math.cos(t) * 40); camera.lookAt(0, 1, 0);
     gun.visible = false;
-    renderer.render(scene, camera); requestAnimationFrame(frame); return;
+    arena.update(camera); fx.update(dt); gfx.render(); requestAnimationFrame(frame); return;
   }
   bob += Math.hypot(player.vel.x, player.vel.z) * dt * 1.6;
   const walking = player.grounded && Math.hypot(player.vel.x, player.vel.z) > 1;
@@ -1093,8 +1061,8 @@ function frame() {
   // shotgun pump: back then forward, 0.15s after the shot
   pumpT += dt;
   const pk = pumpT > 0.15 && pumpT < 0.5 ? Math.sin(((pumpT - 0.15) / 0.35) * Math.PI) : 0;
-  pump.position.z = -0.32 + pk * 0.09; gun.rotation.z += pk * 0.08;
-  flash.intensity *= 0.6;
+  pump.position.z = PUMP_Z + pk * 0.09; gun.rotation.z += pk * 0.08;
+  flash.intensity *= 0.6; muzzleFlash.update(dt);
 
   for (let i = tracers.length - 1; i >= 0; i--) {
     const t = tracers[i]; t.life -= dt;
@@ -1106,7 +1074,8 @@ function frame() {
   updateEnemyTags(dt);
   updateDamageNumbers(dt);
   drawMinimap(performance.now());
-  renderer.render(scene, camera);
+  arena.update(camera); fx.update(dt);
+  gfx.render();
   requestAnimationFrame(frame);
 }
 applyModel(0);
