@@ -5,6 +5,7 @@ import { buildCharacter, buildViewmodels } from './gfx/models.js';
 import { createEffects, createMuzzleFlash } from './gfx/effects.js';
 import { sfx } from './audio/sfx.js';
 import { resume as resumeAudio, setVolume, setListener } from './audio/engine.js';
+import { music } from './audio/music.js';
 
 // ---------- config ----------
 const WIN_KILLS = 25;
@@ -60,14 +61,24 @@ function moveWithCollision(p, dx, dz, r) {
 }
 
 // ---------- settings ----------
-const settings = Object.assign({ sens: 1, fov: 80, vol: 0.7, dmgNumbers: true }, (() => { try { return JSON.parse(localStorage.getItem('hardline-settings')) || {}; } catch { return {}; } })());
+const settings = Object.assign({ sens: 1, fov: 80, vol: 0.7, music: 0.5, dmgNumbers: true }, (() => { try { return JSON.parse(localStorage.getItem('hardline-settings')) || {}; } catch { return {}; } })());
 settings.gfx ??= defaultQuality();
 gfx.setQuality(settings.gfx);
-function saveSettings() { try { localStorage.setItem('hardline-settings', JSON.stringify(settings)); } catch {} setVolume(settings.vol); }
+function saveSettings() { try { localStorage.setItem('hardline-settings', JSON.stringify(settings)); } catch {} setVolume(settings.vol); music.setVolume(settings.music); }
 
 // ---------- audio ----------
 // see src/audio/: everything is synthesised; sounds are scheduled on the audio clock
 setVolume(settings.vol);
+music.setVolume(settings.music);
+// browsers keep audio silent until the first click or key press; start the menu music then
+const MENU_MUSIC = new Set(['menu', 'lobby', 'joining', 'results']);
+let currentScreen = 'menu';
+function unlockAudio() {
+  resumeAudio();
+  if (MENU_MUSIC.has(currentScreen)) music.play();
+  removeEventListener('pointerdown', unlockAudio); removeEventListener('keydown', unlockAudio);
+}
+addEventListener('pointerdown', unlockAudio); addEventListener('keydown', unlockAudio);
 
 // ---------- viewmodel ----------
 const gun = new THREE.Group();
@@ -609,6 +620,8 @@ const playing = () => mode === 'match' || mode === 'bots';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtTime = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 function show(screen) {
+  currentScreen = screen;
+  if (MENU_MUSIC.has(screen)) music.play(); else music.stop(); // fades out when a match starts or pauses
   for (const [k, id] of Object.entries(SCREENS)) $(id).classList.toggle('on', k === screen);
   hud.overlay.style.display = screen ? 'flex' : 'none';
   hud.overlay.classList.toggle('clear', screen === 'pause');
@@ -926,7 +939,7 @@ $('btnLeaderboard').addEventListener('click', async () => {
 });
 $('btnSettings').addEventListener('click', () => openModal('mdlSettings'));
 $('btnFullscreen').addEventListener('click', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()));
-for (const [id, key, fmt] of [['setSens', 'sens', (v) => v.toFixed(2) + '×'], ['setFov', 'fov', (v) => v + '°'], ['setVol', 'vol', (v) => Math.round(v * 100) + '%']]) {
+for (const [id, key, fmt] of [['setSens', 'sens', (v) => v.toFixed(2) + '×'], ['setFov', 'fov', (v) => v + '°'], ['setVol', 'vol', (v) => Math.round(v * 100) + '%'], ['setMusic', 'music', (v) => Math.round(v * 100) + '%']]) {
   const input = $(id), out = $('o' + id.slice(3));
   input.value = settings[key]; out.textContent = fmt(settings[key]);
   input.addEventListener('input', () => { settings[key] = +input.value; out.textContent = fmt(settings[key]); saveSettings(); });
@@ -1069,4 +1082,4 @@ updateHud();
 frame();
 
 // expose for debugging
-window.__game = { player, bots, remotes, camera, WEAPONS, weaponState };
+window.__game = { player, bots, remotes, camera, WEAPONS, weaponState, music };
