@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
+import { MongoClient } from 'mongodb';
 
 const PORT = Number(process.env.PORT) || 8080;
 const MAX_PLAYERS = 16;
@@ -14,11 +15,46 @@ const DMG = [22, 34, 105];
 const MIN_INTERVAL_MS = [0.095, 0.2, 1.1].map((s) => s * 700);
 const SPAWNS = [[-26, -26], [26, 26], [-26, 26], [26, -26], [0, -26], [0, 26], [-26, 0], [26, 0]];
 
+// Optional: ALLOWED_ORIGINS="https://your-game.vercel.app,https://yourdomain.com" (comma-separated). Empty = allow all.
+const ALLOWED = (process.env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
+
+// ---- MongoDB (optional): lifetime stats + leaderboard. Game runs fine without MONGODB_URI. ----
+let stats = null;
+if (process.env.MONGODB_URI) {
+  new MongoClient(process.env.MONGODB_URI).connect().then(async (client) => {
+    stats = client.db(process.env.MONGODB_DB || 'hardline').collection('players');
+    await stats.createIndex({ key: 1 }, { unique: true });
+    await stats.createIndex({ kills: -1 });
+    console.log('MongoDB connected');
+  }).catch((e) => console.error('MongoDB connection failed:', e.message));
+} else console.log('MONGODB_URI not set: stats disabled');
+const statKey = (name) => name.toLowerCase();
+function bump(name, inc) {
+  if (!stats || name === 'Player') return; // anonymous players are not tracked
+  stats.updateOne({ key: statKey(name) }, { $set: { name, updatedAt: new Date() }, $inc: inc }, { upsert: true }).catch((e) => console.error('stats write failed:', e.message));
+}
+let lbCache = { at: 0, data: [] };
+async function leaderboard() {
+  if (!stats) return [];
+  if (Date.now() - lbCache.at < 10000) return lbCache.data;
+  const rows = await stats.find({}, { projection: { _id: 0, name: 1, kills: 1, deaths: 1, headshots: 1, wins: 1 } }).sort({ kills: -1 }).limit(10).toArray();
+  lbCache = { at: Date.now(), data: rows };
+  return rows;
+}
+
 // ---- static hosting of the built client (npm run build) ----
 const DIST = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   const url = decodeURIComponent((req.url || '/').split('?')[0]);
+  if (url === '/leaderboard') {
+    const origin = req.headers.origin;
+    const ok = !ALLOWED.length || ALLOWED.includes(origin);
+    const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=10' };
+    if (ok) headers['Access-Control-Allow-Origin'] = origin || '*';
+    res.writeHead(200, headers);
+    try { return res.end(JSON.stringify(await leaderboard())); } catch { return res.end('[]'); }
+  }
   let file = path.normalize(path.join(DIST, url === '/' ? 'index.html' : url));
   if (!file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
     if (!fs.existsSync(path.join(DIST, 'index.html'))) { res.writeHead(200); return res.end('Hardline game server running'); }
@@ -28,8 +64,6 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(file).pipe(res);
 });
 
-// Optional: ALLOWED_ORIGINS="https://your-game.vercel.app,https://yourdomain.com" (comma-separated). Empty = allow all.
-const ALLOWED = (process.env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
 const wss = new WebSocketServer({
   server, maxPayload: 2048,
   verifyClient: ({ origin }) => !ALLOWED.length || ALLOWED.includes(origin),
@@ -95,9 +129,11 @@ wss.on('connection', (ws) => {
         target.hp -= DMG[w] * (head ? 2 : 1);
         if (target.hp > 0) { send(target.ws, { t: 'damage', hp: target.hp, from: p.id }); break; }
         target.hp = 0; target.alive = false; target.deaths++; p.kills++;
+        bump(p.name, { kills: 1, headshots: head ? 1 : 0 }); bump(target.name, { deaths: 1 });
         broadcast({ t: 'kill', killer: p.id, victim: target.id, head }); send(ws, { t: 'kill', killer: p.id, victim: target.id, head });
         broadcast({ t: 'scores', s: scores() }); send(ws, { t: 'scores', s: scores() });
         if (p.kills >= WIN_KILLS) {
+          bump(p.name, { wins: 1 });
           const msg = { t: 'round', winner: p.name };
           broadcast(msg); send(ws, msg);
           setTimeout(() => { for (const o of players.values()) { o.kills = o.deaths = 0; spawn(o); } broadcast({ t: 'scores', s: scores() }); }, 5000);

@@ -42,12 +42,24 @@ Locally the client connects to `ws://localhost:8080` automatically, so no env fi
 
    | Variable | Value | Required |
    | --- | --- | --- |
+   | `MONGODB_URI` | your Atlas connection string (see below) | For stats/leaderboard |
+   | `MONGODB_DB` | database name, default `hardline` | No |
    | `ALLOWED_ORIGINS` | `https://<your-vercel-domain>` (comma-separate several) | Recommended |
 
    Add `ALLOWED_ORIGINS` after you know the Vercel URL. While it is empty, any website can connect to your server.
 4. Check it: open `https://hardline-production.up.railway.app/`. You should see `Dead Aim game server running`, or `Hardline game server running` on the latest build.
 
 Keep the service at **one replica**. Game state lives in memory, so two replicas would split players into separate games.
+
+### MongoDB Atlas (stats + leaderboard)
+
+Optional. Without `MONGODB_URI` the game works and stats are simply off.
+
+1. Atlas → create a free cluster → **Database Access**: add a user with read/write access.
+2. **Network Access**: Railway has no fixed IP, so add `0.0.0.0/0` (protected by the user password).
+3. **Connect → Drivers**: copy the connection string, replace `<password>`, and set it in Railway as `MONGODB_URI`.
+
+The server writes lifetime kills, deaths, headshots and round wins per player name on each kill, and serves the top 10 at `/leaderboard`, which the menu shows. Names are not accounts, so anyone can use any name. Players called `Player` (no name entered) are not tracked.
 
 ### 2. Frontend on Vercel
 
@@ -68,6 +80,7 @@ Keep the service at **one replica**. Game state lives in memory, so two replicas
 | Where | Variable | Value |
 | --- | --- | --- |
 | Vercel | `VITE_WS_URL` | `wss://hardline-production.up.railway.app` |
+| Railway | `MONGODB_URI` | Atlas connection string |
 | Railway | `ALLOWED_ORIGINS` | `https://<your-vercel-domain>` |
 | Railway | `PORT` | set automatically |
 

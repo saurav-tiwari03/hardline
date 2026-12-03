@@ -380,6 +380,16 @@ addEventListener('mousemove', (e) => {
 const statusEl = $('status'), nameEl = $('name');
 nameEl.value = localStorage.getItem('hardline-name') || '';
 const WS_URL = import.meta.env.VITE_WS_URL || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:8080`;
+const HTTP_URL = WS_URL.replace(/^ws/, 'http');
+async function loadLeaderboard() {
+  try {
+    const rows = await (await fetch(HTTP_URL + '/leaderboard')).json();
+    if (!rows.length) { $('lb').innerHTML = ''; return; }
+    const esc = (s) => String(s).replace(/[<>&"]/g, '');
+    $('lb').innerHTML = '<h3>ALL-TIME TOP 10</h3>' + rows.map((r, i) => `<div><span>${i + 1}. ${esc(r.name)}</span><span>${r.kills || 0} K · ${r.headshots || 0} HS</span></div>`).join('');
+  } catch { $('lb').innerHTML = ''; }
+}
+loadLeaderboard();
 function net(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); }
 
 function addRemote(info) {
@@ -497,6 +507,7 @@ addEventListener('keyup', (e) => { if (e.code === 'Tab') $('board').style.displa
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === renderer.domElement;
   hud.overlay.style.display = locked ? 'none' : 'flex';
+  if (!locked) loadLeaderboard();
   if (!locked) { mouseDown = false; ads = false; for (const k in keys) keys[k] = false; }
 });
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });

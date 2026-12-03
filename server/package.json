@@ -2,6 +2,11 @@
   "name": "hardline-server",
   "private": true,
   "type": "module",
-  "scripts": { "start": "node index.js" },
-  "dependencies": { "ws": "^8.18.0" }
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0",
+    "mongodb": "^7.9.1"
+  }
 }

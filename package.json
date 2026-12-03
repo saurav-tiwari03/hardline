@@ -11,6 +11,7 @@
     "start": "vite build && node server/index.js"
   },
   "dependencies": {
+    "mongodb": "^7.9.1",
     "three": "^0.170.0",
     "ws": "^8.23.1"
   },
