@@ -155,6 +155,70 @@ function updateHud() {
   $('sK').textContent = player.kills; $('sD').textContent = player.deaths;
   hud.weapons.innerHTML = WEAPONS.map((w, i) => `<em class="${i === cur ? 'on' : ''}">${i + 1} ${w.name}</em>`).join('');
 }
+// ---------- minimap (top left) ----------
+// North-up radar. Enemies show only while in your line of sight, or briefly after they fire.
+const MINI = { size: 180, pad: 8, revealMs: 2000, everyMs: 50 };
+const miniCanvas = document.getElementById('minimap');
+const mini = miniCanvas.getContext('2d');
+const miniDpr = Math.min(devicePixelRatio, 2);
+miniCanvas.width = miniCanvas.height = MINI.size * miniDpr;
+const miniStatic = document.createElement('canvas');
+miniStatic.width = miniStatic.height = MINI.size * miniDpr;
+const toMini = (v) => MINI.pad + ((v + ARENA) / (ARENA * 2)) * (MINI.size - MINI.pad * 2);
+function drawMiniStatic() {
+  const g = miniStatic.getContext('2d');
+  g.setTransform(miniDpr, 0, 0, miniDpr, 0, 0);
+  g.clearRect(0, 0, MINI.size, MINI.size);
+  g.fillStyle = 'rgba(255,255,255,0.05)';
+  g.fillRect(toMini(-ARENA), toMini(-ARENA), toMini(ARENA) - toMini(-ARENA), toMini(ARENA) - toMini(-ARENA));
+  for (const b of boxes) {
+    const tall = b.top > 2.5;
+    g.fillStyle = tall ? 'rgba(210,216,228,0.75)' : 'rgba(150,158,172,0.5)';
+    g.fillRect(toMini(b.minX), toMini(b.minZ), Math.max(1, toMini(b.maxX) - toMini(b.minX)), Math.max(1, toMini(b.maxZ) - toMini(b.minZ)));
+  }
+}
+drawMiniStatic();
+let miniT = 0;
+const _miniEye = new THREE.Vector3(), _miniTgt = new THREE.Vector3();
+function enemyVisible(e, now) {
+  if (now - (e.firedAt || 0) < MINI.revealMs) return true;
+  _miniEye.set(player.pos.x, player.pos.y + EYE, player.pos.z);
+  _miniTgt.set(e.pos.x, e.pos.y + 1.5, e.pos.z);
+  return _miniEye.distanceTo(_miniTgt) < 60 && lineOfSight(_miniEye, _miniTgt);
+}
+function drawMinimap(now) {
+  if (now - miniT < MINI.everyMs) return;
+  miniT = now;
+  const g = mini;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, miniCanvas.width, miniCanvas.height);
+  g.drawImage(miniStatic, 0, 0);
+  g.setTransform(miniDpr, 0, 0, miniDpr, 0, 0);
+  // enemies
+  const enemies = mode === 'match' ? remotes.values() : mode === 'bots' ? bots : [];
+  for (const e of enemies) {
+    if (!e.alive || !enemyVisible(e, now)) continue;
+    const fired = now - (e.firedAt || 0) < 400;
+    g.fillStyle = '#ff2e44';
+    g.shadowColor = '#ff2e44'; g.shadowBlur = fired ? 10 : 4;
+    g.beginPath(); g.arc(toMini(e.pos.x), toMini(e.pos.z), fired ? 4.5 : 3.5, 0, Math.PI * 2); g.fill();
+  }
+  g.shadowBlur = 0;
+  // you: view cone + arrow
+  const px = toMini(player.pos.x), pz = toMini(player.pos.z);
+  const ang = Math.atan2(-Math.cos(player.yaw), -Math.sin(player.yaw)); // forward (-sin yaw, -cos yaw) in screen space
+  const half = THREE.MathUtils.degToRad(camera.fov * camera.aspect * 0.5);
+  const cone = g.createRadialGradient(px, pz, 0, px, pz, 46);
+  cone.addColorStop(0, 'rgba(255,255,255,0.28)'); cone.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = cone;
+  g.beginPath(); g.moveTo(px, pz); g.arc(px, pz, 46, ang - Math.min(half, 1.2), ang + Math.min(half, 1.2)); g.closePath(); g.fill();
+  g.save(); g.translate(px, pz); g.rotate(ang);
+  g.fillStyle = player.dead ? '#777' : '#ffffff';
+  g.strokeStyle = 'rgba(0,0,0,0.6)'; g.lineWidth = 1.5;
+  g.beginPath(); g.moveTo(7, 0); g.lineTo(-5, 4.5); g.lineTo(-2.5, 0); g.lineTo(-5, -4.5); g.closePath(); g.stroke(); g.fill();
+  g.restore();
+}
+
 // ---------- kill feed (top right) ----------
 const FEED_MAX = 6, FEED_MS = 6000;
 const WEAPON_ICONS = [
@@ -281,7 +345,7 @@ function updateBots(dt) {
     b.shootCd -= dt;
     if (los && dist < 40 && b.shootCd <= 0) {
       b.shootCd = 0.55 + Math.random() * 0.5;
-      sfx.botShot();
+      sfx.botShot(); b.firedAt = performance.now();
       const chance = Math.max(0.12, 0.5 - dist * 0.012);
       const hit = Math.random() < chance;
       const end = _tgt.clone();
@@ -522,6 +586,7 @@ function onMatchMessage(m) {
       break;
     case 'shoot': {
       const r = remotes.get(m.id); if (!r) break;
+      r.firedAt = performance.now();
       const from = new THREE.Vector3(r.pos.x, r.pos.y + 1.3, r.pos.z);
       addTracer(from, new THREE.Vector3(m.ex, m.ey, m.ez), 0xffb86b, 0.07);
       if (from.distanceTo(camera.position) < 40) (WEAPONS[m.w] || WEAPONS[0]).scope ? sfx.shot(WEAPONS[2]) : sfx.botShot();
@@ -767,6 +832,7 @@ function frame() {
     if (t.life <= 0) { const obj = t.line || t.mesh; scene.remove(obj); obj.geometry.dispose(); obj.material.dispose(); tracers.splice(i, 1); }
   }
 
+  drawMinimap(performance.now());
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
