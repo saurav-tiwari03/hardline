@@ -114,6 +114,13 @@ const sfx = {
   shot: (w) => noise(w.scope ? 0.35 : 0.12, w.scope ? 0.6 : 0.35, w.scope ? 1800 : 3500),
   botShot: () => noise(0.08, 0.1, 2500),
   hit: () => tick(900), head: () => tick(1500, 0.12, 0.18), hurt: () => noise(0.15, 0.4, 600),
+  death: () => {
+    noise(0.45, 0.55, 380);
+    const a = audio(), o = a.createOscillator(), g = a.createGain();
+    o.type = 'sawtooth'; o.frequency.setValueAtTime(320, a.currentTime); o.frequency.exponentialRampToValueAtTime(45, a.currentTime + 0.7);
+    g.gain.setValueAtTime(0.12, a.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + 0.75);
+    o.connect(g); g.connect(out()); o.start(); o.stop(a.currentTime + 0.8);
+  },
   reload: () => { tick(300, 0.05); setTimeout(() => tick(450, 0.05), 400); },
 };
 
@@ -360,7 +367,7 @@ function damagePlayer(amount, from) {
   if (player.dead || gameOver) return;
   player.hp -= amount; hurtFlash(); sfx.hurt();
   if (player.hp <= 0) {
-    player.dead = true; player.deaths++; player.respawnT = 2.5; showDead(from.name);
+    player.dead = true; player.deaths++; player.respawnT = RESPAWN_SECONDS; showDead(from.name, from);
     killFeed({ killer: from.name, victim: 'You', w: 0, mine: 'victim' });
     if (ads) ads = false;
   }
@@ -444,7 +451,7 @@ function resetGame() {
 function respawnPlayer() {
   player.pos.copy(spawnPoint(null)); player.vel.set(0, 0, 0); player.hp = 100; player.dead = false;
   for (const b of bots) if (b.alive && Math.hypot(b.pos.x - player.pos.x, b.pos.z - player.pos.z) < 12) { respawnBot(b); }
-  hud.dead.style.display = 'none'; updateHud();
+  hideDead(); updateHud();
 }
 
 // ---------- input ----------
@@ -484,7 +491,58 @@ function show(screen) {
   hud.overlay.classList.toggle('clear', screen === 'pause');
   $('hud').style.display = screen && screen !== 'pause' ? 'none' : 'block'; // HUD only in-game
 }
-function showDead(by) { $('deadBy').textContent = by ? `Eliminated by ${by}` : ''; hud.dead.style.display = 'flex'; }
+// ---------- death sequence ----------
+// Fall with a bounce, roll to the side, then turn to face the killer while the world fades to grey.
+const RESPAWN_SECONDS = 2.5;
+const death = { t: 0, roll: 0.6, killer: null, startYaw: 0, startPitch: 0 };
+const easeOutCubic = (x) => 1 - Math.pow(1 - x, 3);
+const easeInOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+function easeOutBounce(x) {
+  const n = 7.5625, d = 2.75;
+  if (x < 1 / d) return n * x * x;
+  if (x < 2 / d) return n * (x -= 1.5 / d) * x + 0.75;
+  if (x < 2.5 / d) return n * (x -= 2.25 / d) * x + 0.9375;
+  return n * (x -= 2.625 / d) * x + 0.984375;
+}
+const angleLerp = (a, b, t) => a + ((((b - a) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2) - Math.PI) * t;
+
+/** @param {string} by killer's name  @param {{pos: THREE.Vector3}|null} killer entity to look at */
+function showDead(by, killer = null) {
+  Object.assign(death, { t: 0, killer, roll: Math.random() < 0.5 ? -0.55 : 0.55, startYaw: player.yaw, startPitch: player.pitch });
+  $('deadBy').innerHTML = by ? `Eliminated by <b>${esc(by)}</b>` : '';
+  hud.dead.style.setProperty('--respawn', RESPAWN_SECONDS + 's');
+  hud.dead.classList.remove('on'); void hud.dead.offsetWidth; // restart CSS animations
+  hud.dead.classList.add('on');
+  document.body.classList.add('is-dead');
+  hurtFlash(); sfx.death();
+}
+function hideDead({ fade = true } = {}) {
+  const wasDead = hud.dead.classList.contains('on');
+  hud.dead.classList.remove('on');
+  document.body.classList.remove('is-dead');
+  if (fade && wasDead) { const f = $('spawnFade'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); }
+}
+/** Camera pose while dead; returns null when alive. */
+function deathCamera(dt) {
+  if (!player.dead) return null;
+  death.t += dt;
+  const t = death.t;
+  const fall = easeOutBounce(Math.min(1, t / 0.75));
+  const drop = (EYE - 0.32) * fall;
+  const roll = death.roll * easeOutCubic(Math.min(1, t / 0.6));
+  let yaw = death.startYaw, pitch = death.startPitch + (-0.15 - death.startPitch) * easeOutCubic(Math.min(1, t / 0.6));
+  const k = death.killer;
+  if (k && k.pos) { // kill cam: after the fall, turn towards the killer and keep tracking them
+    const turn = easeInOut(Math.min(1, Math.max(0, (t - 0.45) / 0.9)));
+    const dx = k.pos.x - player.pos.x, dz = k.pos.z - player.pos.z;
+    const wantYaw = Math.atan2(-dx, -dz);
+    const camY = player.pos.y + EYE - drop;
+    const wantPitch = Math.atan2(k.pos.y + 1.5 - camY, Math.hypot(dx, dz) || 1);
+    yaw = angleLerp(death.startYaw, wantYaw, turn);
+    pitch = pitch + (wantPitch - pitch) * turn;
+  }
+  return { drop, roll, yaw, pitch };
+}
 
 // ---------- pointer lock ----------
 function lockPointer() {
@@ -529,7 +587,7 @@ function disconnect() { if (ws) { closingOnPurpose = true; ws.close(); } }
 function cleanupMatch() {
   online = false;
   for (const id of [...remotes.keys()]) removeRemote(id);
-  board = []; hud.dead.style.display = 'none'; $('board').style.display = 'none';
+  board = []; hideDead({ fade: false }); $('board').style.display = 'none';
 }
 
 function onMessage(m) {
@@ -561,7 +619,7 @@ function startOnlineMatch(m) {
   bots.forEach((b) => { b.alive = false; b.group.visible = false; });
   m.players.forEach(addRemote);
   board = m.scores; renderBoard();
-  player.pos.set(m.spawn.x, 0, m.spawn.z); player.vel.set(0, 0, 0); player.hp = 100; player.dead = false;
+  player.pos.set(m.spawn.x, 0, m.spawn.z); player.vel.set(0, 0, 0); player.hp = 100; player.dead = false; hideDead({ fade: false });
   player.yaw = Math.atan2(m.spawn.x, m.spawn.z); player.pitch = 0; // face the centre
   weaponState.forEach((s, i) => (s.ammo = WEAPONS[i].mag)); reloadT = 0; hud.reload.classList.remove('on');
   matchEndsAt = Date.now() + m.msLeft;
@@ -576,7 +634,7 @@ function onMatchMessage(m) {
       if (m.id === myId) {
         player.pos.set(m.x, 0, m.z); player.vel.set(0, 0, 0); player.hp = 100; player.dead = false; reloadT = 0;
         weaponState.forEach((s, i) => (s.ammo = WEAPONS[i].mag)); hud.reload.classList.remove('on');
-        hud.dead.style.display = 'none'; updateHud();
+        hideDead(); updateHud();
       } else { const r = remotes.get(m.id); if (r) { r.alive = true; r.deathT = 0; r.group.visible = true; r.group.rotation.set(0, 0, 0); r.pos.set(m.x, 0, m.z); r.t.set(m.x, 0, m.z); } }
       break;
     case 'join': addRemote({ id: m.id, name: m.name, alive: true, x: m.x, z: m.z }); feed(`<b>${esc(m.name)}</b> joined`); break;
@@ -595,7 +653,7 @@ function onMatchMessage(m) {
     case 'damage': player.hp = m.hp; hurtFlash(); sfx.hurt(); updateHud(); break;
     case 'kill': {
       killFeed({ killer: nameOf(m.killer), victim: nameOf(m.victim), w: m.w, head: m.head, mine: m.killer === myId ? 'killer' : m.victim === myId ? 'victim' : null });
-      if (m.victim === myId) { player.dead = true; player.hp = 0; ads = false; showDead(nameOf(m.killer)); updateHud(); }
+      if (m.victim === myId) { player.dead = true; player.hp = 0; ads = false; showDead(nameOf(m.killer), remotes.get(m.killer)); updateHud(); }
       else { const r = remotes.get(m.victim); if (r) { r.alive = false; r.deathT = 0; } }
       break;
     }
@@ -725,7 +783,7 @@ $('chatForm').addEventListener('submit', (e) => { e.preventDefault(); const v = 
 $('resume').addEventListener('click', lockPointer);
 $('quit').addEventListener('click', () => {
   if (mode === 'match') { net({ t: 'leaveMatch' }); cleanupMatch(); goLobby(); }
-  else { mode = 'menu'; show('menu'); }
+  else { hideDead({ fade: false }); player.dead = false; mode = 'menu'; show('menu'); }
 });
 $('resPrimary').addEventListener('click', () => { if (resultsActions.primary) resultsActions.primary(); else if (ws) goLobby(); else { mode = 'menu'; show('menu'); } });
 $('resSecondary').addEventListener('click', () => resultsActions.secondary?.());
@@ -803,8 +861,8 @@ function frame() {
   camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 14); camera.updateProjectionMatrix();
   const scoped = ads && w.scope && camera.fov < 30;
   hud.scope.style.display = scoped ? 'block' : 'none';
-  gun.visible = !scoped && !player.dead;
-  document.getElementById('crosshair').style.display = scoped ? 'none' : 'block';
+  gun.visible = !scoped && (!player.dead || death.t < 0.5);
+  document.getElementById('crosshair').style.display = scoped || player.dead ? 'none' : 'block';
 
   if (mode === 'match') { const ms = matchEndsAt - Date.now(); const el = $('sTime'); el.textContent = fmtTime(ms); el.classList.toggle('low', ms < 60000); }
   if (!playing()) { // menus: slow orbit over the arena
@@ -815,14 +873,22 @@ function frame() {
   }
   bob += Math.hypot(player.vel.x, player.vel.z) * dt * 1.6;
   const walking = player.grounded && Math.hypot(player.vel.x, player.vel.z) > 1;
-  camera.position.set(player.pos.x, player.pos.y + EYE + (walking ? Math.sin(bob * 2) * 0.03 : 0) - (player.dead ? 1.2 : 0), player.pos.z);
-  camera.rotation.set(player.pitch, player.yaw, player.dead ? 0.8 : 0);
+  const dc = deathCamera(dt);
+  if (dc) {
+    camera.position.set(player.pos.x, player.pos.y + EYE - dc.drop, player.pos.z);
+    camera.rotation.set(dc.pitch, dc.yaw, dc.roll);
+  } else {
+    camera.position.set(player.pos.x, player.pos.y + EYE + (walking ? Math.sin(bob * 2) * 0.03 : 0), player.pos.z);
+    camera.rotation.set(player.pitch, player.yaw, 0);
+  }
 
   kick = Math.max(0, kick - dt * 9);
   const gp = ads ? GUN_ADS : GUN_HIP;
   gun.position.lerp(gp, Math.min(1, dt * 16));
   gun.position.z += kick * 0.05; gun.rotation.x = kick * 0.08 + (reloadT > 0 ? -0.6 : 0);
   gun.position.y += walking && !ads ? Math.sin(bob * 2) * 0.006 : 0;
+  if (player.dead) { const d = easeOutCubic(Math.min(1, death.t / 0.5)); gun.position.y -= d * 0.45; gun.rotation.x -= d * 0.9; gun.rotation.z = d * 0.6; }
+  else gun.rotation.z = 0;
   flash.intensity *= 0.6;
 
   for (let i = tracers.length - 1; i >= 0; i--) {
