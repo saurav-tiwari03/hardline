@@ -10,6 +10,8 @@ const WEAPONS = [
   { name: 'RIFLE',  dmg: 22, rate: 0.095, mag: 30, reload: 1.7, auto: true,  spread: 0.014, adsSpread: 0.004, kick: 0.012, fov: 55, color: 0x2b2f3a, len: 0.65 },
   { name: 'PISTOL', dmg: 34, rate: 0.2,   mag: 12, reload: 1.1, auto: false, spread: 0.006, adsSpread: 0.002, kick: 0.02,  fov: 60, color: 0x3a3a3a, len: 0.35 },
   { name: 'SNIPER', dmg: 105, rate: 1.1,  mag: 5,  reload: 2.4, auto: false, spread: 0.09,  adsSpread: 0.0,   kick: 0.05,  fov: 14, color: 0x1f3a2b, len: 0.95, scope: true },
+  // dmg is per pellet; range must match the server's WEAPONS.range
+  { name: 'SHOTGUN', dmg: 12, pellets: 8, range: 30, rate: 0.85, mag: 6, reload: 2.2, auto: false, spread: 0.075, adsSpread: 0.055, kick: 0.075, fov: 62, color: 0x5a3b24, len: 0.6, bore: 1.6 },
 ];
 
 // ---------- renderer / scene ----------
@@ -111,7 +113,10 @@ function tick(freq, dur = 0.07, vol = 0.12) {
   o.connect(g); g.connect(out()); o.start(); o.stop(a.currentTime + dur);
 }
 const sfx = {
-  shot: (w) => noise(w.scope ? 0.35 : 0.12, w.scope ? 0.6 : 0.35, w.scope ? 1800 : 3500),
+  shot: (w) => (w.pellets ? (noise(0.3, 0.75, 1300), noise(0.08, 0.3, 4000))
+    : noise(w.scope ? 0.35 : 0.12, w.scope ? 0.6 : 0.35, w.scope ? 1800 : 3500)),
+  pump: () => { tick(180, 0.05, 0.1); setTimeout(() => tick(260, 0.05, 0.1), 140); },
+  equip: () => { tick(240, 0.04, 0.07); setTimeout(() => tick(520, 0.05, 0.08), 70); },
   botShot: () => noise(0.08, 0.1, 2500),
   hit: () => tick(900), head: () => tick(1500, 0.12, 0.18), hurt: () => noise(0.15, 0.4, 600),
   death: () => {
@@ -134,9 +139,24 @@ const gun = new THREE.Group();
 const gunBody = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.1, 0.5), new THREE.MeshStandardMaterial({ color: 0x2b2f3a }));
 const gunBarrel = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, 0.3), new THREE.MeshStandardMaterial({ color: 0x15171c }));
 gunBarrel.position.set(0, 0.02, -0.35);
+// shotgun pump: slides back and forward after each shot
+const pump = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.055, 0.17), new THREE.MeshStandardMaterial({ color: 0x3b2716 }));
+pump.position.set(0, -0.04, -0.32); pump.visible = false;
 const flash = new THREE.PointLight(0xffc36b, 0, 6); flash.position.set(0, 0.02, -0.7);
-gun.add(gunBody, gunBarrel, flash);
-camera.add(gun);
+gun.add(gunBody, gunBarrel, pump, flash);
+// gunRig carries the weapon-switch motion; gun itself keeps aim/recoil/bob, so the two never fight
+const gunRig = new THREE.Group();
+gunRig.add(gun);
+camera.add(gunRig);
+let shownModel = 0, gunLower = 0, pumpT = 9;
+const SWITCH_DOWN = 0.14, SWITCH_UP = 0.24; // seconds to lower the old gun / raise the new one
+function applyModel(i) {
+  const w = WEAPONS[i]; shownModel = i;
+  gunBody.material.color.setHex(w.color);
+  gunBody.scale.z = w.len / 0.5; gunBarrel.position.z = -0.1 - w.len * 0.5;
+  const bore = w.bore || 1; gunBarrel.scale.set(bore, bore, 1);
+  pump.visible = !!w.pellets; pumpT = 9;
+}
 const GUN_HIP = new THREE.Vector3(0.24, -0.22, -0.45), GUN_ADS = new THREE.Vector3(0, -0.12, -0.4);
 gun.position.copy(GUN_HIP);
 
@@ -272,6 +292,8 @@ const WEAPON_ICONS = [
   '<svg viewBox="0 0 40 20"><path d="M3 4h32v6h-17l-2 2h-3l-3 7H4l3-8H3Z" fill="currentColor"/></svg>',
   // sniper
   '<svg viewBox="0 0 80 20"><path d="M2 8h52l3-2h20v3h-20v3H40l-4 7h-6l2-7H16l-5 5H5l2-5H2Z M22 3h14v3H22Z" fill="currentColor"/></svg>',
+  // shotgun
+  '<svg viewBox="0 0 64 20"><path d="M2 6h46v4H2Z M30 11h16v4H30Z M8 10h18l-2 3h-6l-4 6H8l3-6H8Z M48 6h12v3H48Z" fill="currentColor"/></svg>',
 ];
 const HEADSHOT_ICON = '<svg class="hs" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="10" cy="10" r="2.4" fill="currentColor"/><path d="M10 0v5M10 15v5M0 10h5M15 10h5" stroke="currentColor" stroke-width="2"/></svg>';
 function pushFeed(el) {
@@ -524,60 +546,69 @@ function damagePlayer(amount, from) {
 
 // ---------- shooting ----------
 const _dir = new THREE.Vector3(), _right = new THREE.Vector3(), _up = new THREE.Vector3(), _origin = new THREE.Vector3();
+const _aim = new THREE.Vector3();
 function fire() {
   const w = WEAPONS[cur], st = weaponState[cur];
-  if (fireCd > 0 || reloadT > 0 || player.dead) return;
+  if (fireCd > 0 || reloadT > 0 || player.dead || gunLower > 0.05) return;
   if (st.ammo <= 0) { startReload(); return; }
   st.ammo--; fireCd = w.rate; sfx.shot(w);
   const moving = Math.hypot(player.vel.x, player.vel.z) > 1;
   let spread = ads ? w.adsSpread : w.spread;
   if (moving) spread += 0.012; if (!player.grounded) spread += 0.05;
 
-  camera.getWorldDirection(_dir);
-  _right.crossVectors(_dir, camera.up).normalize(); _up.crossVectors(_right, _dir).normalize();
-  _dir.addScaledVector(_right, (Math.random() - 0.5) * 2 * spread).addScaledVector(_up, (Math.random() - 0.5) * 2 * spread).normalize();
+  camera.getWorldDirection(_aim);
+  _right.crossVectors(_aim, camera.up).normalize(); _up.crossVectors(_right, _aim).normalize();
   camera.getWorldPosition(_origin);
-  ray.set(_origin, _dir); ray.far = 150;
   const targets = [...wallMeshes];
   if (online) { for (const r of remotes.values()) if (r.alive) targets.push(...r.hitMeshes); }
   else for (const b of bots) if (b.alive) targets.push(...b.hitMeshes);
-  const hits = ray.intersectObjects(targets, false);
-  const muzzle = _origin.clone().addScaledVector(_dir, 0.8).add(new THREE.Vector3(0, -0.12, 0));
-  if (hits.length) {
-    const h = hits[0], bot = h.object.userData.bot;
-    addTracer(ads ? _origin.clone().add(new THREE.Vector3(0, -0.05, 0)).addScaledVector(_dir, 0.6) : muzzle, h.point);
-    if (bot && bot.isRemote) {
-      const head = h.object.userData.head;
-      hitmarker(head); head ? sfx.head() : sfx.hit();
-      spawnDamage(h.point, w.dmg * (head ? 2 : 1), head); // same formula the server applies
-      net({ t: 'hit', id: bot.id, w: cur, head });
-    } else if (bot) {
-      const head = h.object.userData.head;
-      const dmg = w.dmg * (head ? 2 : 1);
-      bot.hp -= dmg; hitmarker(head); head ? sfx.head() : sfx.hit();
-      spawnDamage(h.point, dmg, head);
-      if (bot.hp <= 0) {
-        bot.hp = 0; bot.alive = false; bot.deathT = 0; bot.respawnT = 3; player.kills++;
-        killFeed({ killer: 'You', victim: bot.name, w: cur, head, mine: 'killer' });
-        const now = performance.now() / 1000;
-        local.multi = now - local.lastKillAt <= MULTI_WINDOW ? local.multi + 1 : 1; local.lastKillAt = now; local.streak++;
-        const ended = bot.streak || 0; bot.streak = 0;
-        onStreakKill({ killer: 'You', victim: bot.name, streak: local.streak, multi: local.multi, ended, mine: 'killer' });
-        if (player.kills >= WIN_KILLS) endGame();
-      }
-    } else impact(h.point, h.face.normal);
-  } else addTracer(muzzle, _origin.clone().addScaledVector(_dir, 100));
-  if (online) {
-    const e = hits.length ? hits[0].point : _origin.clone().addScaledVector(_dir, 100);
-    net({ t: 'shoot', w: cur, ex: +e.x.toFixed(2), ey: +e.y.toFixed(2), ez: +e.z.toFixed(2) });
+  const muzzle = _origin.clone().addScaledVector(_aim, 0.8).add(new THREE.Vector3(0, -0.12, 0));
+  const tracerFrom = ads ? _origin.clone().add(new THREE.Vector3(0, -0.05, 0)).addScaledVector(_aim, 0.6) : muzzle;
+  const pellets = w.pellets || 1, range = w.range || 150;
+  const struck = new Map(); // enemy -> { body, head, point }: one hit message per enemy per shot
+  let firstEnd = null;
+  for (let i = 0; i < pellets; i++) {
+    const a = Math.random() * Math.PI * 2, rad = Math.sqrt(Math.random()) * spread; // even spread over a disc
+    _dir.copy(_aim).addScaledVector(_right, Math.cos(a) * rad).addScaledVector(_up, Math.sin(a) * rad).normalize();
+    ray.set(_origin, _dir); ray.far = range;
+    const h = ray.intersectObjects(targets, false)[0];
+    const end = h ? h.point : _origin.clone().addScaledVector(_dir, Math.min(range, 100));
+    firstEnd ??= end;
+    addTracer(tracerFrom, end, 0xffe9a0, pellets > 1 ? 0.05 : 0.07);
+    if (!h) continue;
+    const enemy = h.object.userData.bot;
+    if (!enemy) { impact(h.point, h.face.normal); continue; }
+    const hit = struck.get(enemy) || { body: 0, head: 0, point: h.point };
+    if (h.object.userData.head) hit.head++; else hit.body++;
+    struck.set(enemy, hit);
   }
+  for (const [enemy, hit] of struck) {
+    const head = hit.head > 0, dmg = w.dmg * (hit.body + hit.head * 2); // same formula the server applies
+    hitmarker(head); head ? sfx.head() : sfx.hit();
+    spawnDamage(hit.point, dmg, head);
+    if (enemy.isRemote) net({ t: 'hit', id: enemy.id, w: cur, head, n: hit.body, hn: hit.head });
+    else damageBot(enemy, dmg, head);
+  }
+  if (online) net({ t: 'shoot', w: cur, ex: +firstEnd.x.toFixed(2), ey: +firstEnd.y.toFixed(2), ez: +firstEnd.z.toFixed(2) });
 
   kick = 1; recoilPitch += w.kick * (ads ? 0.6 : 1);
   player.pitch += w.kick * (ads ? 0.5 : 1);
   player.yaw += (Math.random() - 0.5) * w.kick * 0.5;
-  flash.intensity = 6;
+  flash.intensity = w.pellets ? 9 : 6;
+  if (w.pellets && st.ammo > 0) { pumpT = 0; setTimeout(sfx.pump, 160); }
   if (st.ammo === 0) startReload();
   updateHud();
+}
+function damageBot(bot, dmg, head) {
+  bot.hp -= dmg;
+  if (bot.hp > 0) return;
+  bot.hp = 0; bot.alive = false; bot.deathT = 0; bot.respawnT = 3; player.kills++;
+  killFeed({ killer: 'You', victim: bot.name, w: cur, head, mine: 'killer' });
+  const now = performance.now() / 1000;
+  local.multi = now - local.lastKillAt <= MULTI_WINDOW ? local.multi + 1 : 1; local.lastKillAt = now; local.streak++;
+  const ended = bot.streak || 0; bot.streak = 0;
+  onStreakKill({ killer: 'You', victim: bot.name, streak: local.streak, multi: local.multi, ended, mine: 'killer' });
+  if (player.kills >= WIN_KILLS) endGame();
 }
 function startReload() {
   const w = WEAPONS[cur];
@@ -586,10 +617,8 @@ function startReload() {
 }
 function switchWeapon(i) {
   if (i === cur || player.dead) return;
-  cur = i; reloadT = 0; fireCd = 0.25; ads = false; hud.reload.classList.remove('on');
-  gunBody.material.color.setHex(WEAPONS[i].color);
-  gunBody.scale.z = WEAPONS[i].len / 0.5; gunBarrel.position.z = -0.1 - WEAPONS[i].len * 0.5;
-  updateHud();
+  cur = i; reloadT = 0; ads = false; hud.reload.classList.remove('on');
+  updateHud(); // the model swaps when the old gun is fully lowered (see frame)
 }
 function endGame() {
   gameOver = true;
@@ -622,6 +651,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Digit1') switchWeapon(0);
   if (e.code === 'Digit2') switchWeapon(1);
   if (e.code === 'Digit3') switchWeapon(2);
+  if (e.code === 'Digit4') switchWeapon(3);
 });
 addEventListener('keyup', (e) => (keys[e.code] = false));
 addEventListener('mousedown', (e) => {
@@ -631,7 +661,7 @@ addEventListener('mousedown', (e) => {
 });
 addEventListener('mouseup', (e) => { if (e.button === 0) mouseDown = false; if (e.button === 2) ads = false; });
 addEventListener('contextmenu', (e) => e.preventDefault());
-addEventListener('wheel', (e) => { if (locked) switchWeapon((cur + (e.deltaY > 0 ? 1 : 2)) % 3); });
+addEventListener('wheel', (e) => { if (locked) switchWeapon((cur + (e.deltaY > 0 ? 1 : WEAPONS.length - 1)) % WEAPONS.length); });
 addEventListener('mousemove', (e) => {
   if (!locked) return;
   const sens = (ads ? (WEAPONS[cur].scope ? 0.0006 : 0.0012) : 0.0022) * settings.sens;
@@ -807,7 +837,7 @@ function onMatchMessage(m) {
       r.firedAt = performance.now();
       const from = new THREE.Vector3(r.pos.x, r.pos.y + 1.3, r.pos.z);
       addTracer(from, new THREE.Vector3(m.ex, m.ey, m.ez), 0xffb86b, 0.07);
-      if (from.distanceTo(camera.position) < 40) (WEAPONS[m.w] || WEAPONS[0]).scope ? sfx.shot(WEAPONS[2]) : sfx.botShot();
+      if (from.distanceTo(camera.position) < 40) { const rw = WEAPONS[m.w] || WEAPONS[0]; rw.scope || rw.pellets ? sfx.shot(rw) : sfx.botShot(); }
       break;
     }
     case 'damage': player.hp = m.hp; hurtFlash(); sfx.hurt(); updateHud(); break;
@@ -1051,6 +1081,19 @@ function frame() {
   gun.position.y += walking && !ads ? Math.sin(bob * 2) * 0.006 : 0;
   if (player.dead) { const d = easeOutCubic(Math.min(1, death.t / 0.5)); gun.position.y -= d * 0.45; gun.rotation.x -= d * 0.9; gun.rotation.z = d * 0.6; }
   else gun.rotation.z = 0;
+
+  // weapon switch: lower the old gun, swap the model out of sight, raise the new one
+  const swapping = shownModel !== cur;
+  gunLower = swapping ? Math.min(1, gunLower + dt / SWITCH_DOWN) : Math.max(0, gunLower - dt / SWITCH_UP);
+  if (swapping && gunLower >= 1) { applyModel(cur); sfx.equip(); }
+  const e = swapping ? easeInOut(gunLower) : easeOutCubic(gunLower); // raise decelerates into place
+  gunRig.position.set(0.04 * e, -0.3 * e, 0.05 * e);
+  gunRig.rotation.set(-0.55 * e, 0.15 * e, 0.35 * e);
+
+  // shotgun pump: back then forward, 0.15s after the shot
+  pumpT += dt;
+  const pk = pumpT > 0.15 && pumpT < 0.5 ? Math.sin(((pumpT - 0.15) / 0.35) * Math.PI) : 0;
+  pump.position.z = -0.32 + pk * 0.09; gun.rotation.z += pk * 0.08;
   flash.intensity *= 0.6;
 
   for (let i = tracers.length - 1; i >= 0; i--) {
@@ -1066,7 +1109,7 @@ function frame() {
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
-switchWeapon(0); gunBody.scale.z = WEAPONS[0].len / 0.5;
+applyModel(0);
 updateHud();
 frame();
 

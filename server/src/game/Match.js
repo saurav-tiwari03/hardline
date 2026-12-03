@@ -4,7 +4,7 @@ import { MATCH, ARENA } from '../config/game.js';
 import { S, C } from '../shared/protocol.js';
 import { clampNum } from '../utils/sanitize.js';
 import { pickSpawn } from './spawns.js';
-import { rejectHit, damageFor } from './combat.js';
+import { rejectHit, recordHit, damageFor, pelletsOf, newHitState } from './combat.js';
 import { newStreakState, registerKill } from './streaks.js';
 
 let nextMatchId = 1;
@@ -35,7 +35,7 @@ export class Match {
 
   // ---- membership ----
   add(client) {
-    const p = { client, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, w: 0, hp: 100, alive: false, kills: 0, deaths: 0, headshots: 0, ...newStreakState(), lastHit: [0, 0, 0], protectUntil: 0, respawnTimer: null };
+    const p = { client, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, w: 0, hp: 100, alive: false, kills: 0, deaths: 0, headshots: 0, ...newStreakState(), ...newHitState(), protectUntil: 0, respawnTimer: null };
     this.players.set(client.id, p);
     client.match = this;
     this.place(p);
@@ -75,15 +75,16 @@ export class Match {
         this.broadcast({ t: S.SHOOT, id: client.id, w: m.w | 0, ex: clampNum(m.ex, 200), ey: clampNum(m.ey, 200), ez: clampNum(m.ez, 200) }, client);
         return;
       case C.HIT:
-        return this.hit(p, this.players.get(m.id | 0), m.w | 0, !!m.head);
+        return this.hit(p, this.players.get(m.id | 0), m.w | 0, ...pelletsOf(m));
     }
   }
 
-  hit(shooter, target, weapon, head) {
+  hit(shooter, target, weapon, bodyPellets, headPellets) {
     const now = Date.now();
-    if (rejectHit(shooter, target, weapon, now)) return;
-    shooter.lastHit[weapon] = now;
-    target.hp -= damageFor(weapon, head);
+    if (rejectHit(shooter, target, weapon, now, bodyPellets, headPellets)) return;
+    recordHit(shooter, weapon, now, bodyPellets + headPellets);
+    target.hp -= damageFor(weapon, bodyPellets, headPellets);
+    const head = headPellets > 0;
     if (target.hp > 0) return target.client.send({ t: S.DAMAGE, hp: target.hp, from: shooter.client.id });
 
     target.hp = 0; target.alive = false; target.deaths++;

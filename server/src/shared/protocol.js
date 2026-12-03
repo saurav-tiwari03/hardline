@@ -9,7 +9,7 @@ export const C = {
   CHAT: 'chat',              // { text }            lobby only
   STATE: 'state',            // { x,y,z,yaw,pitch,w } in match, ~20Hz
   SHOOT: 'shoot',            // { w, ex,ey,ez }     cosmetic tracer for others
-  HIT: 'hit',                // { id, w, head }     client-detected hit, validated by server
+  HIT: 'hit',                // { id, w, head, n?, hn? }  client-detected hit (n/hn = body/head pellets), validated by server
 };
 
 /** Server → client */

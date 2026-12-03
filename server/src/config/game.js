@@ -1,4 +1,4 @@
-// Gameplay rules. Weapon arrays must match WEAPONS order in the client (src/main.js): rifle, pistol, sniper.
+// Gameplay rules. Weapon arrays must match WEAPONS order in the client (src/main.js): rifle, pistol, sniper, shotgun.
 import { env } from './env.js';
 
 export const MATCH = {
@@ -12,10 +12,12 @@ export const MATCH = {
 };
 
 export const WEAPONS = {
-  damage: [22, 34, 105],
-  minIntervalMs: [0.095, 0.2, 1.1].map((s) => s * 700), // 70% of fire rate: tolerates network jitter
-  maxRange: 90,
+  damage: [22, 34, 105, 12], // per pellet
+  pellets: [1, 1, 1, 8],     // projectiles per shot
+  minIntervalMs: [0.095, 0.2, 1.1, 0.85].map((s) => s * 700), // 70% of fire rate: tolerates network jitter
+  range: [90, 90, 90, 30],
   headshotMultiplier: 2,
+  volleyMs: 120, // hits from one shotgun blast (several targets) arrive within this window
 };
 
 export const ARENA = { half: 30, maxY: 20 };
