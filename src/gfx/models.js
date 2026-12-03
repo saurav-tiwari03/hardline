@@ -106,6 +106,8 @@ export function buildCharacter(color) {
     },
     /** brief white flash when taking damage */
     flash() { flashT = 0.12; },
+    /** lean the upper body with the aim (radians, + = up) */
+    setPitch(p) { chest.rotation.x = Math.max(-0.6, Math.min(0.6, p)) * 0.7; },
   };
 }
 

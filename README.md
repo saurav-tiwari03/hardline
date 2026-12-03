@@ -16,6 +16,7 @@ A fast-paced browser FPS built with Three.js. Play solo against bots, or go onli
 | Right click | Aim / scope |
 | R | Reload |
 | 1 / 2 / 3 / 4 / scroll | Rifle / Pistol / Sniper / Shotgun |
+| V | Toggle first / third person |
 | Tab | Scoreboard (online) |
 
 Headshots do double damage. A match ends at 25 kills or after 8 minutes, then everyone returns to the lobby.

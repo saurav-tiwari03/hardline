@@ -79,6 +79,7 @@
       <div class="ctl"><kbd>R</kbd>Reload</div>
       <div class="ctl"><span class="keys"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd></span>Weapons</div>
       <div class="ctl"><kbd>Tab</kbd>Scoreboard</div>
+      <div class="ctl"><kbd>V</kbd>Camera</div>
     </div>
     <p class="rule">Headshots deal <em>double damage</em>. First to <em id="ruleKills">25</em> kills wins.</p>
     <label class="field">
@@ -169,6 +170,11 @@
       <label class="range">Field of view <output id="oFov"></output><input type="range" id="setFov" min="65" max="105" step="1" /></label>
       <label class="range">Master volume <output id="oVol"></output><input type="range" id="setVol" min="0" max="1" step="0.05" /></label>
       <label class="range">Music <output id="oMusic"></output><input type="range" id="setMusic" min="0" max="1" step="0.05" /></label>
+      <div class="seg-field"><span>Camera <kbd class="mini">V</kbd></span>
+        <div class="seg" id="setView" role="radiogroup" aria-label="Camera view">
+          <button type="button" data-v="fpp" role="radio">First person</button><button type="button" data-v="tpp" role="radio">Third person</button>
+        </div>
+      </div>
       <div class="seg-field"><span>Graphics</span>
         <div class="seg" id="setGfx" role="radiogroup" aria-label="Graphics quality">
           <button type="button" data-q="auto" role="radio" title="Adjusts resolution and effects to keep the game smooth">Auto</button><button type="button" data-q="low" role="radio">Low</button><button type="button" data-q="medium" role="radio">Medium</button><button type="button" data-q="high" role="radio">High</button>

@@ -3,6 +3,7 @@ import { createGraphics, defaultQuality } from './gfx/renderer.js';
 import { buildArena } from './gfx/world.js';
 import { buildCharacter, buildViewmodels } from './gfx/models.js';
 import { createEffects, createMuzzleFlash } from './gfx/effects.js';
+import { createThirdPerson } from './gfx/thirdPerson.js';
 import { sfx } from './audio/sfx.js';
 import { resume as resumeAudio, setVolume, setListener } from './audio/engine.js';
 import { music } from './audio/music.js';
@@ -43,6 +44,7 @@ const boxes = arena.boxes;      // collision AABBs {minX,maxX,minZ,maxZ,top}
 const wallMeshes = arena.meshes; // raycast targets
 gfx.setSun(arena.sun);
 const fx = createEffects(scene);
+const tpp = createThirdPerson(scene, 0xff2e44); // your own soldier, shown in third-person view
 
 // ---------- collision ----------
 function overlaps(b, x, z, r) { return x + r > b.minX && x - r < b.maxX && z + r > b.minZ && z - r < b.maxZ; }
@@ -61,7 +63,7 @@ function moveWithCollision(p, dx, dz, r) {
 }
 
 // ---------- settings ----------
-const settings = Object.assign({ sens: 1, fov: 80, vol: 0.7, music: 0.5, dmgNumbers: true }, (() => { try { return JSON.parse(localStorage.getItem('hardline-settings')) || {}; } catch { return {}; } })());
+const settings = Object.assign({ sens: 1, fov: 80, vol: 0.7, music: 0.5, dmgNumbers: true, view: 'fpp' }, (() => { try { return JSON.parse(localStorage.getItem('hardline-settings')) || {}; } catch { return {}; } })());
 if (settings.gfxV !== 2) { settings.gfx = defaultQuality(); settings.gfxV = 2; } // v2: 'auto' replaces the old fixed 'high' default
 gfx.setQuality(settings.gfx);
 function saveSettings() { try { localStorage.setItem('hardline-settings', JSON.stringify(settings)); } catch {} setVolume(settings.vol); music.setVolume(settings.music); }
@@ -496,14 +498,26 @@ function fire() {
   let spread = ads ? w.adsSpread : w.spread;
   if (moving) spread += 0.012; if (!player.grounded) spread += 0.05;
 
-  camera.getWorldDirection(_aim);
-  _right.crossVectors(_aim, camera.up).normalize(); _up.crossVectors(_right, _aim).normalize();
-  camera.getWorldPosition(_origin);
   const targets = [...wallMeshes];
   if (online) { for (const r of remotes.values()) if (r.alive) targets.push(...r.hitMeshes); }
   else for (const b of bots) if (b.alive) targets.push(...b.hitMeshes);
-  const muzzle = _origin.clone().addScaledVector(_aim, 0.8).add(new THREE.Vector3(0, -0.12, 0));
-  const tracerFrom = ads ? _origin.clone().add(new THREE.Vector3(0, -0.05, 0)).addScaledVector(_aim, 0.6) : muzzle;
+  camera.getWorldDirection(_aim);
+  camera.getWorldPosition(_origin);
+  let tracerFrom;
+  if (thirdPerson()) {
+    // find what the crosshair is on (starting level with the player, so nothing behind them counts),
+    // then shoot from the player's eyes toward it: the camera can't see around corners for you
+    ray.set(_origin.clone().addScaledVector(_aim, tpp.distance), _aim); ray.far = 200;
+    const seen = ray.intersectObjects(targets, false)[0];
+    const aimPoint = seen ? seen.point : _origin.clone().addScaledVector(_aim, 200);
+    _origin.set(player.pos.x, player.pos.y + EYE, player.pos.z);
+    _aim.copy(aimPoint).sub(_origin).normalize();
+    tracerFrom = tpp.muzzle(new THREE.Vector3());
+  } else {
+    const muzzle = _origin.clone().addScaledVector(_aim, 0.8).add(new THREE.Vector3(0, -0.12, 0));
+    tracerFrom = ads ? _origin.clone().add(new THREE.Vector3(0, -0.05, 0)).addScaledVector(_aim, 0.6) : muzzle;
+  }
+  _right.crossVectors(_aim, camera.up).normalize(); _up.crossVectors(_right, _aim).normalize();
   const pellets = w.pellets || 1, range = w.range || 150;
   const struck = new Map(); // enemy -> { body, head, point }: one hit message per enemy per shot
   let firstEnd = null;
@@ -592,6 +606,7 @@ addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
   keys[e.code] = true;
   if (e.code === 'KeyR') startReload();
+  if (e.code === 'KeyV' && playing()) setView(settings.view === 'tpp' ? 'fpp' : 'tpp');
   if (e.code === 'Digit1') switchWeapon(0);
   if (e.code === 'Digit2') switchWeapon(1);
   if (e.code === 'Digit3') switchWeapon(2);
@@ -945,6 +960,19 @@ for (const [id, key, fmt] of [['setSens', 'sens', (v) => v.toFixed(2) + '×'], [
   input.addEventListener('input', () => { settings[key] = +input.value; out.textContent = fmt(settings[key]); saveSettings(); });
 }
 
+// ---------- camera view (first / third person) ----------
+// Sniper scopes always use first person so the scope overlay lines up.
+function thirdPerson() { return settings.view === 'tpp' && !(ads && WEAPONS[cur].scope); }
+function renderViewSetting() {
+  for (const b of $('setView').children) { const on = b.dataset.v === settings.view; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }
+}
+function setView(v) {
+  settings.view = v; saveSettings(); renderViewSetting();
+  if (playing()) feed(v === 'tpp' ? 'Third-person view <b>(V)</b>' : 'First-person view <b>(V)</b>');
+}
+renderViewSetting();
+$('setView').addEventListener('click', (e) => { const v = e.target.closest('[data-v]')?.dataset.v; if (v && v !== settings.view) setView(v); });
+
 function renderGfxSetting() {
   for (const b of $('setGfx').children) { const on = b.dataset.q === settings.gfx; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }
 }
@@ -1020,14 +1048,14 @@ function frame() {
   camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 14); camera.updateProjectionMatrix();
   const scoped = ads && w.scope && camera.fov < 30;
   hud.scope.style.display = scoped ? 'block' : 'none';
-  gun.visible = !scoped && (!player.dead || death.t < 0.5);
+  gun.visible = !scoped && !thirdPerson() && (!player.dead || death.t < 0.5);
   document.getElementById('crosshair').style.display = scoped || player.dead ? 'none' : 'block';
 
   if (mode === 'match') { const ms = matchEndsAt - Date.now(); const el = $('sTime'); el.textContent = fmtTime(ms); el.classList.toggle('low', ms < 60000); }
   if (!playing()) { // menus: slow orbit over the arena
     const t = performance.now() / 1000 * 0.06;
     camera.position.set(Math.sin(t) * 40, 17, Math.cos(t) * 40); camera.lookAt(0, 1, 0);
-    gun.visible = false;
+    gun.visible = false; tpp.hide();
     arena.update(camera); fx.update(dt); gfx.render(); requestAnimationFrame(frame); return;
   }
   bob += Math.hypot(player.vel.x, player.vel.z) * dt * 1.6;
@@ -1036,7 +1064,11 @@ function frame() {
   if (dc) {
     camera.position.set(player.pos.x, player.pos.y + EYE - dc.drop, player.pos.z);
     camera.rotation.set(dc.pitch, dc.yaw, dc.roll);
+    tpp.hide();
+  } else if (thirdPerson()) {
+    tpp.update(camera, { pos: player.pos, yaw: player.yaw, pitch: player.pitch, ads, dt, speed: player.grounded ? Math.hypot(player.vel.x, player.vel.z) : 0, showBody: true, walls: wallMeshes });
   } else {
+    tpp.hide();
     camera.position.set(player.pos.x, player.pos.y + EYE + (walking ? Math.sin(bob * 2) * 0.03 : 0), player.pos.z);
     camera.rotation.set(player.pitch, player.yaw, 0);
   }
