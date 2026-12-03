@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Dead Aim</title>
+<style>
+  :root { --accent:#ff3b4e; --ink:#fff; }
+  * { box-sizing:border-box; margin:0; padding:0; user-select:none; }
+  html,body { height:100%; overflow:hidden; background:#0b0d12; font-family:ui-monospace,Menlo,Consolas,monospace; color:var(--ink); }
+  canvas { display:block; }
+  #hud { position:fixed; inset:0; pointer-events:none; }
+  #crosshair { position:absolute; left:50%; top:50%; width:0; height:0; }
+  #crosshair i { position:absolute; background:#fff; box-shadow:0 0 2px #000; }
+  #crosshair .h { width:8px; height:2px; top:-1px; }
+  #crosshair .v { width:2px; height:8px; left:-1px; }
+  #crosshair .l { left:-16px; } #crosshair .r { left:8px; }
+  #crosshair .t { top:-16px; } #crosshair .b { top:8px; }
+  #hit { position:absolute; left:50%; top:50%; width:26px; height:26px; margin:-13px 0 0 -13px; opacity:0; transition:opacity .25s; }
+  #hit::before,#hit::after { content:""; position:absolute; left:12px; top:-4px; width:2px; height:34px; background:#fff; transform:rotate(45deg); }
+  #hit::after { transform:rotate(-45deg); }
+  #hit.on { opacity:1; transition:none; } #hit.head::before,#hit.head::after { background:var(--accent); }
+  #vignette { position:absolute; inset:0; box-shadow:inset 0 0 160px 40px rgba(255,0,30,.0); transition:box-shadow .4s; }
+  #vignette.hurt { box-shadow:inset 0 0 160px 60px rgba(255,0,30,.75); transition:none; }
+  #scope { position:absolute; inset:0; display:none; background:radial-gradient(circle at center, transparent 0 28vh, #000 28.3vh); }
+  #scope::before { content:""; position:absolute; left:0; right:0; top:50%; height:1px; background:#000; }
+  #scope::after { content:""; position:absolute; top:0; bottom:0; left:50%; width:1px; background:#000; }
+  #bottom { position:absolute; left:28px; bottom:24px; font-size:15px; letter-spacing:.1em; }
+  #hpbar { width:240px; height:10px; background:rgba(255,255,255,.15); margin-top:6px; }
+  #hpfill { height:100%; width:100%; background:#3dff8b; transition:width .15s; }
+  #ammo { position:absolute; right:28px; bottom:24px; text-align:right; }
+  #ammo b { font-size:44px; } #ammo span { opacity:.6; font-size:20px; }
+  #wname { font-size:13px; letter-spacing:.2em; opacity:.8; }
+  #weapons { margin-top:6px; font-size:12px; opacity:.7; }
+  #weapons em { font-style:normal; margin-left:10px; } #weapons em.on { color:var(--accent); opacity:1; }
+  #score { position:absolute; top:18px; left:50%; transform:translateX(-50%); font-size:18px; letter-spacing:.15em; text-shadow:0 0 6px #000; }
+  #feed { position:absolute; top:16px; right:20px; text-align:right; font-size:13px; line-height:1.7; text-shadow:0 0 4px #000; }
+  #feed .hs { color:var(--accent); }
+  #reload { position:absolute; left:50%; top:58%; transform:translateX(-50%); font-size:13px; letter-spacing:.2em; opacity:0; }
+  #reload.on { opacity:1; }
+  #overlay { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:14px; background:rgba(8,10,16,.82); cursor:pointer; text-align:center; }
+  #overlay h1 { font-size:64px; letter-spacing:.18em; } #overlay h1 b { color:var(--accent); }
+  #overlay p { opacity:.75; font-size:14px; line-height:1.9; }
+  #overlay .btn { margin-top:10px; padding:14px 38px; border:2px solid var(--accent); color:var(--accent); letter-spacing:.3em; font-size:16px; }
+  #overlay kbd { border:1px solid rgba(255,255,255,.4); padding:1px 6px; border-radius:3px; font-family:inherit; }
+  #overlay input { user-select:text; background:transparent; border:2px solid rgba(255,255,255,.4); color:#fff; padding:10px 14px; text-align:center; font:inherit; letter-spacing:.2em; width:260px; outline:none; }
+  #overlay input:focus { border-color:var(--accent); }
+  #overlay .btn.alt { border-color:rgba(255,255,255,.4); color:rgba(255,255,255,.75); margin-top:0; padding:10px 28px; font-size:13px; }
+  #status { min-height:18px; font-size:13px; color:#ffd23d; }
+  #board { position:absolute; left:50%; top:90px; transform:translateX(-50%); min-width:320px; background:rgba(8,10,16,.75); padding:14px 20px; display:none; font-size:14px; }
+  #board table { width:100%; border-collapse:collapse; } #board td,#board th { padding:3px 10px; text-align:right; } #board td:first-child,#board th:first-child { text-align:left; }
+  #board tr.me { color:var(--accent); }
+  #dead { position:absolute; inset:0; display:none; align-items:center; justify-content:center; font-size:34px; letter-spacing:.3em; color:var(--accent); background:rgba(40,0,6,.45); }
+</style>
+</head>
+<body>
+<div id="hud">
+  <div id="vignette"></div>
+  <div id="scope"></div>
+  <div id="crosshair"><i class="h l"></i><i class="h r"></i><i class="v t"></i><i class="v b"></i></div>
+  <div id="hit"></div>
+  <div id="score">KILLS 0 &nbsp;·&nbsp; DEATHS 0</div>
+  <div id="feed"></div>
+  <div id="board"></div>
+  <div id="reload">RELOADING</div>
+  <div id="bottom">HEALTH <span id="hp">100</span><div id="hpbar"><div id="hpfill"></div></div></div>
+  <div id="ammo"><div id="wname">RIFLE</div><b id="mag">30</b> <span>/ <span id="res">∞</span></span><div id="weapons"></div></div>
+  <div id="dead">YOU DIED</div>
+</div>
+<div id="overlay">
+  <h1>DEAD<b>AIM</b></h1>
+  <p><kbd>W A S D</kbd> move &nbsp; <kbd>Shift</kbd> sprint &nbsp; <kbd>Space</kbd> jump<br>
+     <kbd>LMB</kbd> shoot &nbsp; <kbd>RMB</kbd> aim / scope &nbsp; <kbd>R</kbd> reload &nbsp; <kbd>1 2 3</kbd> weapons &nbsp; <kbd>Tab</kbd> scoreboard<br>
+     Headshots deal double damage. First to 25 kills wins.</p>
+  <input id="name" maxlength="14" placeholder="YOUR NAME" autocomplete="off" />
+  <div class="btn" id="playOnline">PLAY ONLINE</div>
+  <div class="btn alt" id="playBots">PRACTICE VS BOTS</div>
+  <div id="status"></div>
+</div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
