@@ -41,7 +41,7 @@ export class Match {
     client.send({
       t: S.MATCH_START, matchId: this.id, id: client.id, spawn: { x: p.x, z: p.z },
       msLeft: this.endsAt - Date.now(), killLimit: MATCH.killLimit,
-      players: [...this.players.values()].filter((o) => o !== p).map((o) => ({ id: o.client.id, name: o.client.name, alive: o.alive, x: o.x, y: o.y, z: o.z, yaw: o.yaw })),
+      players: [...this.players.values()].filter((o) => o !== p).map((o) => ({ id: o.client.id, name: o.client.name, alive: o.alive, hp: Math.max(0, Math.round(o.hp)), x: o.x, y: o.y, z: o.z, yaw: o.yaw })),
       scores: this.scores(),
     });
     this.broadcast({ t: S.JOIN, id: client.id, name: client.name, x: p.x, z: p.z }, client);
@@ -110,7 +110,7 @@ export class Match {
     if (this.ended) return;
     if (Date.now() >= this.endsAt) return this.finish('time');
     const snap = [];
-    for (const p of this.players.values()) if (p.alive) snap.push([p.client.id, +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +p.yaw.toFixed(3), +p.pitch.toFixed(3), p.w]);
+    for (const p of this.players.values()) if (p.alive) snap.push([p.client.id, +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +p.yaw.toFixed(3), +p.pitch.toFixed(3), p.w, Math.max(0, Math.round(p.hp))]);
     this.broadcast({ t: S.SNAPSHOT, p: snap });
   }
 

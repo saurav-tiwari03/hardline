@@ -89,7 +89,7 @@ function moveWithCollision(p, dx, dz, r) {
 }
 
 // ---------- settings ----------
-const settings = Object.assign({ sens: 1, fov: 80, vol: 0.7 }, (() => { try { return JSON.parse(localStorage.getItem('hardline-settings')) || {}; } catch { return {}; } })());
+const settings = Object.assign({ sens: 1, fov: 80, vol: 0.7, dmgNumbers: true }, (() => { try { return JSON.parse(localStorage.getItem('hardline-settings')) || {}; } catch { return {}; } })());
 function saveSettings() { try { localStorage.setItem('hardline-settings', JSON.stringify(settings)); } catch {} if (masterGain) masterGain.gain.value = settings.vol; }
 
 // ---------- audio ----------
@@ -226,6 +226,38 @@ function drawMinimap(now) {
   g.restore();
 }
 
+// ---------- damage numbers ----------
+// Pop out of the hit point, drift up and sideways, fade. Positions are re-projected every frame so they stay attached to the world.
+const dmgLayer = document.getElementById('dmgLayer');
+const dmgNums = [];
+const _dmgProj = new THREE.Vector3();
+function spawnDamage(point, amount, head) {
+  if (!settings.dmgNumbers) return;
+  const el = document.createElement('div');
+  el.className = 'dmg' + (head ? ' head' : '');
+  el.textContent = Math.round(amount);
+  dmgLayer.append(el);
+  dmgNums.push({ el, pos: point.clone(), t: 0, life: head ? 0.95 : 0.8, dx: (Math.random() - 0.5) * 50, rise: 38 + Math.random() * 18 });
+  if (dmgNums.length > 24) dmgNums.shift().el.remove();
+}
+function updateDamageNumbers(dt) {
+  for (let i = dmgNums.length - 1; i >= 0; i--) {
+    const d = dmgNums[i];
+    d.t += dt;
+    const k = d.t / d.life;
+    if (k >= 1) { d.el.remove(); dmgNums.splice(i, 1); continue; }
+    _dmgProj.copy(d.pos).project(camera);
+    if (_dmgProj.z > 1) { d.el.style.opacity = 0; continue; } // behind the camera
+    const e = 1 - Math.pow(1 - k, 3);
+    const x = (_dmgProj.x * 0.5 + 0.5) * innerWidth + d.dx * e;
+    const y = (-_dmgProj.y * 0.5 + 0.5) * innerHeight - d.rise * e;
+    const pop = k < 0.12 ? 1.6 - (k / 0.12) * 0.6 : 1; // punch in, settle to 1
+    d.el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) scale(${pop})`;
+    d.el.style.opacity = k > 0.55 ? 1 - (k - 0.55) / 0.45 : 1;
+  }
+}
+function clearDamageNumbers() { for (const d of dmgNums) d.el.remove(); dmgNums.length = 0; }
+
 // ---------- kill feed (top right) ----------
 const FEED_MAX = 6, FEED_MS = 6000;
 const WEAPON_ICONS = [
@@ -264,6 +296,61 @@ function hurtFlash() { hud.vign.classList.add('hurt'); setTimeout(() => hud.vign
 
 // ---------- bots ----------
 const botMatBody = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7 });
+// ---------- enemy name + health tags ----------
+// A sprite above each enemy's head. It's part of the 3D scene, so walls hide it like they hide the enemy.
+// The bar animates: the red/green fill snaps down quickly, a white "ghost" chunk drains after it.
+const TAG_W = 256, TAG_H = 80;
+function makeTag(name) {
+  const canvas = document.createElement('canvas');
+  canvas.width = TAG_W; canvas.height = TAG_H;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  sprite.scale.set(1.5, 1.5 * TAG_H / TAG_W, 1);
+  sprite.position.y = 2.25;
+  const tag = { sprite, canvas, ctx: canvas.getContext('2d'), tex, name, hp: 100, shown: 100, ghost: 100, ghostHold: 0 };
+  drawTag(tag);
+  return tag;
+}
+function drawTag(tag) {
+  const g = tag.ctx, W = TAG_W;
+  g.clearRect(0, 0, W, TAG_H);
+  g.font = '700 26px Inter, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  g.lineWidth = 6; g.strokeStyle = 'rgba(0,0,0,.8)'; g.strokeText(tag.name, W / 2, 30);
+  g.fillStyle = '#fff'; g.fillText(tag.name, W / 2, 30);
+  const bx = 28, by = 44, bw = W - 56, bh = 16;
+  g.fillStyle = 'rgba(8,10,14,.75)'; g.fillRect(bx - 3, by - 3, bw + 6, bh + 6);
+  g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(bx, by, bw, bh);
+  g.fillStyle = 'rgba(255,255,255,.9)'; g.fillRect(bx, by, bw * Math.max(0, tag.ghost) / 100, bh);
+  const pct = Math.max(0, tag.shown) / 100;
+  g.fillStyle = pct > 0.6 ? '#3dff8b' : pct > 0.3 ? '#ffd23d' : '#ff2e44';
+  g.fillRect(bx, by, bw * pct, bh);
+  g.fillStyle = 'rgba(0,0,0,.35)'; // segment ticks every 25 hp
+  for (let i = 1; i < 4; i++) g.fillRect(bx + (bw * i) / 4 - 1, by, 2, bh);
+  tag.tex.needsUpdate = true;
+}
+function setTagName(tag, name) { tag.name = name; drawTag(tag); }
+function updateTag(tag, hp, dt) {
+  hp = Math.max(0, Math.min(100, hp));
+  if (hp > tag.hp) { tag.shown = tag.ghost = hp; } // healed / respawned: jump up
+  else if (hp < tag.hp) tag.ghostHold = 0.35;        // took damage: hold the ghost briefly
+  tag.hp = hp;
+  const before = tag.shown + tag.ghost * 1000;
+  tag.shown += (hp - tag.shown) * Math.min(1, dt * 18);
+  if (tag.ghostHold > 0) tag.ghostHold -= dt;
+  else tag.ghost += (tag.shown - tag.ghost) * Math.min(1, dt * 5);
+  if (Math.abs(tag.shown - hp) < 0.2) tag.shown = hp;
+  if (Math.abs(tag.ghost - tag.shown) < 0.2) tag.ghost = tag.shown;
+  if (tag.shown + tag.ghost * 1000 !== before) drawTag(tag);
+}
+function updateEnemyTags(dt) {
+  const enemies = mode === 'match' ? remotes.values() : mode === 'bots' ? bots : [];
+  for (const e of enemies) {
+    e.tag.sprite.visible = e.alive;
+    if (e.alive) updateTag(e.tag, e.hp, dt);
+  }
+}
+
 const FIGURE_COLORS = [0xd9473f, 0xd98a3f, 0xb43fd9, 0x3fa3d9, 0x3fd98a, 0xd9d03f];
 function makeBot(i) {
   const g = new THREE.Group();
@@ -278,6 +365,8 @@ function makeBot(i) {
   scene.add(g);
   const bot = { id: i, group: g, hitMeshes: [legs, body, head], pos: g.position, hp: 100, alive: true, yaw: 0, strafe: 1, strafeT: 0, shootCd: 1 + Math.random(), respawnT: 0, deathT: 0, name: 'BOT-' + (i + 1) };
   [legs, body, head].forEach(m => (m.userData.bot = bot));
+  bot.tag = makeTag(bot.name);
+  g.add(bot.tag.sprite);
   return bot;
 }
 function spawnPoint(avoid) {
@@ -401,13 +490,15 @@ function fire() {
     if (bot && bot.isRemote) {
       const head = h.object.userData.head;
       hitmarker(head); head ? sfx.head() : sfx.hit();
+      spawnDamage(h.point, w.dmg * (head ? 2 : 1), head); // same formula the server applies
       net({ t: 'hit', id: bot.id, w: cur, head });
     } else if (bot) {
       const head = h.object.userData.head;
       const dmg = w.dmg * (head ? 2 : 1);
       bot.hp -= dmg; hitmarker(head); head ? sfx.head() : sfx.hit();
+      spawnDamage(h.point, dmg, head);
       if (bot.hp <= 0) {
-        bot.alive = false; bot.deathT = 0; bot.respawnT = 3; player.kills++;
+        bot.hp = 0; bot.alive = false; bot.deathT = 0; bot.respawnT = 3; player.kills++;
         killFeed({ killer: 'You', victim: bot.name, w: cur, head, mine: 'killer' });
         if (player.kills >= WIN_KILLS) endGame();
       }
@@ -587,7 +678,7 @@ function disconnect() { if (ws) { closingOnPurpose = true; ws.close(); } }
 function cleanupMatch() {
   online = false;
   for (const id of [...remotes.keys()]) removeRemote(id);
-  board = []; hideDead({ fade: false }); $('board').style.display = 'none';
+  board = []; hideDead({ fade: false }); clearDamageNumbers(); $('board').style.display = 'none';
 }
 
 function onMessage(m) {
@@ -635,12 +726,12 @@ function onMatchMessage(m) {
         player.pos.set(m.x, 0, m.z); player.vel.set(0, 0, 0); player.hp = 100; player.dead = false; reloadT = 0;
         weaponState.forEach((s, i) => (s.ammo = WEAPONS[i].mag)); hud.reload.classList.remove('on');
         hideDead(); updateHud();
-      } else { const r = remotes.get(m.id); if (r) { r.alive = true; r.deathT = 0; r.group.visible = true; r.group.rotation.set(0, 0, 0); r.pos.set(m.x, 0, m.z); r.t.set(m.x, 0, m.z); } }
+      } else { const r = remotes.get(m.id); if (r) { r.alive = true; r.deathT = 0; r.hp = 100; r.group.visible = true; r.group.rotation.set(0, 0, 0); r.pos.set(m.x, 0, m.z); r.t.set(m.x, 0, m.z); } }
       break;
     case 'join': addRemote({ id: m.id, name: m.name, alive: true, x: m.x, z: m.z }); feed(`<b>${esc(m.name)}</b> joined`); break;
     case 'leave': { const r = remotes.get(m.id); if (r) feed(`<b>${esc(r.name)}</b> left`); removeRemote(m.id); break; }
     case 's':
-      for (const [id, x, y, z, yaw] of m.p) { const r = remotes.get(id); if (r && r.alive) { r.t.set(x, y, z); r.ty = yaw; } }
+      for (const [id, x, y, z, yaw, , , hp] of m.p) { const r = remotes.get(id); if (r && r.alive) { r.t.set(x, y, z); r.ty = yaw; if (hp !== undefined) r.hp = hp; } }
       break;
     case 'shoot': {
       const r = remotes.get(m.id); if (!r) break;
@@ -654,7 +745,7 @@ function onMatchMessage(m) {
     case 'kill': {
       killFeed({ killer: nameOf(m.killer), victim: nameOf(m.victim), w: m.w, head: m.head, mine: m.killer === myId ? 'killer' : m.victim === myId ? 'victim' : null });
       if (m.victim === myId) { player.dead = true; player.hp = 0; ads = false; showDead(nameOf(m.killer), remotes.get(m.killer)); updateHud(); }
-      else { const r = remotes.get(m.victim); if (r) { r.alive = false; r.deathT = 0; } }
+      else { const r = remotes.get(m.victim); if (r) { r.alive = false; r.deathT = 0; r.hp = 0; } }
       break;
     }
     case 'scores': board = m.s; renderBoard(); break;
@@ -667,11 +758,8 @@ function addRemote(info) {
   const r = makeBot(info.id); r.isRemote = true; r.name = info.name; r.id = info.id;
   r.alive = !!info.alive; r.group.visible = r.alive;
   r.pos.set(info.x || 0, info.y || 0, info.z || 0); r.t = r.pos.clone(); r.ty = info.yaw || 0;
-  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
-  const g = c.getContext('2d'); g.font = '700 30px Inter, sans-serif'; g.textAlign = 'center';
-  g.lineWidth = 6; g.strokeStyle = 'rgba(0,0,0,.85)'; g.strokeText(info.name, 128, 42); g.fillStyle = '#fff'; g.fillText(info.name, 128, 42);
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true }));
-  sp.scale.set(1.6, 0.4, 1); sp.position.y = 2.3; r.group.add(sp);
+  r.hp = info.hp ?? 100;
+  setTagName(r.tag, info.name);
   remotes.set(info.id, r);
 }
 function removeRemote(id) { const r = remotes.get(id); if (r) { scene.remove(r.group); remotes.delete(id); } }
@@ -809,6 +897,9 @@ for (const [id, key, fmt] of [['setSens', 'sens', (v) => v.toFixed(2) + '×'], [
   input.addEventListener('input', () => { settings[key] = +input.value; out.textContent = fmt(settings[key]); saveSettings(); });
 }
 
+$('setDmg').checked = settings.dmgNumbers;
+$('setDmg').addEventListener('change', () => { settings.dmgNumbers = $('setDmg').checked; saveSettings(); if (!settings.dmgNumbers) clearDamageNumbers(); });
+
 addEventListener('keydown', (e) => { if (e.code === 'Tab' && mode === 'match') { e.preventDefault(); $('board').style.display = 'block'; } });
 addEventListener('keyup', (e) => { if (e.code === 'Tab') $('board').style.display = 'none'; });
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
@@ -898,6 +989,8 @@ function frame() {
     if (t.life <= 0) { const obj = t.line || t.mesh; scene.remove(obj); obj.geometry.dispose(); obj.material.dispose(); tracers.splice(i, 1); }
   }
 
+  updateEnemyTags(dt);
+  updateDamageNumbers(dt);
   drawMinimap(performance.now());
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
