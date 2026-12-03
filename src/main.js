@@ -62,7 +62,7 @@ function moveWithCollision(p, dx, dz, r) {
 
 // ---------- settings ----------
 const settings = Object.assign({ sens: 1, fov: 80, vol: 0.7, music: 0.5, dmgNumbers: true }, (() => { try { return JSON.parse(localStorage.getItem('hardline-settings')) || {}; } catch { return {}; } })());
-settings.gfx ??= defaultQuality();
+if (settings.gfxV !== 2) { settings.gfx = defaultQuality(); settings.gfxV = 2; } // v2: 'auto' replaces the old fixed 'high' default
 gfx.setQuality(settings.gfx);
 function saveSettings() { try { localStorage.setItem('hardline-settings', JSON.stringify(settings)); } catch {} setVolume(settings.vol); music.setVolume(settings.music); }
 
@@ -1010,7 +1010,8 @@ function updatePlayer(dt) {
 const clock = new THREE.Clock();
 let bob = 0;
 function frame() {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const rawDt = clock.getDelta(), dt = Math.min(rawDt, 0.05);
+  gfx.track(rawDt * 1000);
   if (locked && playing()) { updatePlayer(dt); if (mode === 'bots') updateBots(dt); }
   if (online) { updateRemotes(dt); sendT -= dt; if (sendT <= 0) { sendT = 0.05; if (!player.dead) net({ t: 'state', x: +player.pos.x.toFixed(2), y: +player.pos.y.toFixed(2), z: +player.pos.z.toFixed(2), yaw: +player.yaw.toFixed(3), pitch: +player.pitch.toFixed(3), w: cur }); } }
 
@@ -1082,4 +1083,4 @@ updateHud();
 frame();
 
 // expose for debugging
-window.__game = { player, bots, remotes, camera, WEAPONS, weaponState, music };
+window.__game = { player, bots, remotes, camera, WEAPONS, weaponState, music, gfx };

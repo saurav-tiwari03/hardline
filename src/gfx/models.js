@@ -38,8 +38,10 @@ const G = {
   hitHead: new THREE.SphereGeometry(0.2, 8, 6),
 };
 
+// only the big silhouette parts cast shadows: small parts cost a shadow draw call each and are invisible in it
+const CASTERS = new Set([G.thigh, G.shin, G.torso, G.head, G.helmet]);
 function part(geo, mat, x, y, z, parent) {
-  const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m;
+  const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = CASTERS.has(geo); parent.add(m); return m;
 }
 function leg(side, parent) {
   const hip = new THREE.Group(); hip.position.set(side * 0.12, 0.86, 0); parent.add(hip);
