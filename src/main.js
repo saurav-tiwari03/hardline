@@ -3,6 +3,8 @@ import { createGraphics, defaultQuality } from './gfx/renderer.js';
 import { buildArena } from './gfx/world.js';
 import { buildCharacter, buildViewmodels } from './gfx/models.js';
 import { createEffects, createMuzzleFlash } from './gfx/effects.js';
+import { sfx } from './audio/sfx.js';
+import { resume as resumeAudio, setVolume, setListener } from './audio/engine.js';
 
 // ---------- config ----------
 const WIN_KILLS = 25;
@@ -61,47 +63,11 @@ function moveWithCollision(p, dx, dz, r) {
 const settings = Object.assign({ sens: 1, fov: 80, vol: 0.7, dmgNumbers: true }, (() => { try { return JSON.parse(localStorage.getItem('hardline-settings')) || {}; } catch { return {}; } })());
 settings.gfx ??= defaultQuality();
 gfx.setQuality(settings.gfx);
-function saveSettings() { try { localStorage.setItem('hardline-settings', JSON.stringify(settings)); } catch {} if (masterGain) masterGain.gain.value = settings.vol; }
+function saveSettings() { try { localStorage.setItem('hardline-settings', JSON.stringify(settings)); } catch {} setVolume(settings.vol); }
 
 // ---------- audio ----------
-let actx, masterGain;
-function out() { const a = audio(); if (!masterGain) { masterGain = a.createGain(); masterGain.gain.value = settings.vol; masterGain.connect(a.destination); } return masterGain; }
-function audio() { return actx || (actx = new (window.AudioContext || window.webkitAudioContext)()); }
-function noise(dur, vol, freq) {
-  const a = audio(), n = Math.floor(a.sampleRate * dur), buf = a.createBuffer(1, n, a.sampleRate), d = buf.getChannelData(0);
-  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3);
-  const s = a.createBufferSource(); s.buffer = buf;
-  const f = a.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq;
-  const g = a.createGain(); g.gain.value = vol;
-  s.connect(f); f.connect(g); g.connect(out()); s.start();
-}
-function tick(freq, dur = 0.07, vol = 0.12) {
-  const a = audio(), o = a.createOscillator(), g = a.createGain();
-  o.frequency.value = freq; o.type = 'square'; g.gain.setValueAtTime(vol, a.currentTime);
-  g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + dur);
-  o.connect(g); g.connect(out()); o.start(); o.stop(a.currentTime + dur);
-}
-const sfx = {
-  shot: (w) => (w.pellets ? (noise(0.3, 0.75, 1300), noise(0.08, 0.3, 4000))
-    : noise(w.scope ? 0.35 : 0.12, w.scope ? 0.6 : 0.35, w.scope ? 1800 : 3500)),
-  pump: () => { tick(180, 0.05, 0.1); setTimeout(() => tick(260, 0.05, 0.1), 140); },
-  equip: () => { tick(240, 0.04, 0.07); setTimeout(() => tick(520, 0.05, 0.08), 70); },
-  botShot: () => noise(0.08, 0.1, 2500),
-  hit: () => tick(900), head: () => tick(1500, 0.12, 0.18), hurt: () => noise(0.15, 0.4, 600),
-  death: () => {
-    noise(0.45, 0.55, 380);
-    const a = audio(), o = a.createOscillator(), g = a.createGain();
-    o.type = 'sawtooth'; o.frequency.setValueAtTime(320, a.currentTime); o.frequency.exponentialRampToValueAtTime(45, a.currentTime + 0.7);
-    g.gain.setValueAtTime(0.12, a.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + 0.75);
-    o.connect(g); g.connect(out()); o.start(); o.stop(a.currentTime + 0.8);
-  },
-  reload: () => { tick(300, 0.05); setTimeout(() => tick(450, 0.05), 400); },
-  // rising arpeggio: longer and higher for bigger streaks (tier 0..2)
-  streak: (tier) => {
-    const notes = [[523, 659, 784], [523, 659, 784, 1047], [523, 659, 784, 1047, 1319]][tier];
-    notes.forEach((f, i) => setTimeout(() => tick(f, 0.12, 0.09), i * 70));
-  },
-};
+// see src/audio/: everything is synthesised; sounds are scheduled on the audio clock
+setVolume(settings.vol);
 
 // ---------- viewmodel ----------
 const gun = new THREE.Group();
@@ -395,6 +361,10 @@ function updateEnemyTags(dt) {
     const speed = dt > 0 ? Math.hypot(e.pos.x - e.last.x, e.pos.z - e.last.z) / dt : 0;
     e.last.copy(e.pos);
     e.model.animate(dt, e.alive ? Math.min(speed, 12) : 0);
+    if (e.alive && speed > 1.5 && speed < 15) { // ignore teleports (respawns)
+      e.stepDist = (e.stepDist || 0) + speed * dt;
+      if (e.stepDist >= 2.2) { e.stepDist = 0; sfx.enemyStep(e.pos.x, e.pos.z, speed > 7.5 ? 1.15 : 0.8); }
+    }
   }
 }
 
@@ -478,7 +448,7 @@ function updateBots(dt) {
     b.shootCd -= dt;
     if (los && dist < 40 && b.shootCd <= 0) {
       b.shootCd = 0.55 + Math.random() * 0.5;
-      sfx.botShot(); b.firedAt = performance.now();
+      sfx.remoteShot(WEAPONS[0], b.pos.x, b.pos.z); b.firedAt = performance.now();
       const chance = Math.max(0.12, 0.5 - dist * 0.012);
       const hit = Math.random() < chance;
       const end = _tgt.clone();
@@ -570,14 +540,17 @@ function damageBot(bot, dmg, head) {
   onStreakKill({ killer: 'You', victim: bot.name, streak: local.streak, multi: local.multi, ended, mine: 'killer' });
   if (player.kills >= WIN_KILLS) endGame();
 }
+let reloadSound = null; // the playing reload sequence, cut short if the reload is interrupted
+function cancelReload() { reloadT = 0; hud.reload.classList.remove('on'); reloadSound?.cancel(); reloadSound = null; }
 function startReload() {
   const w = WEAPONS[cur];
   if (reloadT > 0 || weaponState[cur].ammo === w.mag) return;
-  reloadT = w.reload; ads = false; sfx.reload(); hud.reload.classList.add('on');
+  reloadT = w.reload; ads = false; hud.reload.classList.add('on');
+  reloadSound?.cancel(); reloadSound = sfx.reload(cur, w.reload, w.mag - weaponState[cur].ammo);
 }
 function switchWeapon(i) {
   if (i === cur || player.dead) return;
-  cur = i; reloadT = 0; ads = false; hud.reload.classList.remove('on');
+  cur = i; ads = false; cancelReload();
   updateHud(); // the model swaps when the old gun is fully lowered (see frame)
 }
 function endGame() {
@@ -588,7 +561,7 @@ function endGame() {
 }
 function refillAmmo() {
   weaponState.forEach((s, i) => (s.ammo = WEAPONS[i].mag));
-  reloadT = 0; fireCd = 0; ads = false; hud.reload.classList.remove('on');
+  cancelReload(); fireCd = 0; ads = false;
 }
 function resetGame() {
   player.kills = player.deaths = 0; gameOver = false;
@@ -658,6 +631,7 @@ const angleLerp = (a, b, t) => a + ((((b - a) % (Math.PI * 2)) + Math.PI * 3) % 
 
 /** @param {string} by killer's name  @param {{pos: THREE.Vector3}|null} killer entity to look at */
 function showDead(by, killer = null) {
+  cancelReload();
   Object.assign(death, { t: 0, killer, roll: Math.random() < 0.5 ? -0.55 : 0.55, startYaw: player.yaw, startPitch: player.pitch });
   $('deadBy').innerHTML = by ? `Eliminated by <b>${esc(by)}</b>` : '';
   hud.dead.style.setProperty('--respawn', RESPAWN_SECONDS + 's');
@@ -696,7 +670,7 @@ function deathCamera(dt) {
 
 // ---------- pointer lock ----------
 function lockPointer() {
-  audio().resume();
+  resumeAudio();
   // Fallback for embedded/preview contexts where pointer lock is unavailable: play without it (Esc pauses).
   const fallback = () => { fallbackLock = true; locked = true; onLockChange(); };
   try { Promise.resolve(renderer.domElement.requestPointerLock()).catch(fallback); } catch { fallback(); }
@@ -797,7 +771,7 @@ function onMatchMessage(m) {
       r.firedAt = performance.now();
       const from = new THREE.Vector3(r.pos.x, r.pos.y + 1.3, r.pos.z);
       addTracer(from, new THREE.Vector3(m.ex, m.ey, m.ez), 0xffb86b, 0.07);
-      if (from.distanceTo(camera.position) < 40) { const rw = WEAPONS[m.w] || WEAPONS[0]; rw.scope || rw.pellets ? sfx.shot(rw) : sfx.botShot(); }
+      sfx.remoteShot(WEAPONS[m.w] || WEAPONS[0], r.pos.x, r.pos.z);
       break;
     }
     case 'damage': player.hp = m.hp; hurtFlash(); sfx.hurt(); updateHud(); break;
@@ -975,6 +949,7 @@ addEventListener('resize', () => gfx.resize());
 show('menu');
 
 // ---------- player update ----------
+let stepDist = 0;
 function updatePlayer(dt) {
   if (player.dead) {
     if (!online) { player.respawnT -= dt; if (player.respawnT <= 0) respawnPlayer(); }
@@ -990,19 +965,29 @@ function updatePlayer(dt) {
   const accel = player.grounded ? 14 : 3;
   player.vel.x += (wx * speed - player.vel.x) * Math.min(1, accel * dt);
   player.vel.z += (wz * speed - player.vel.z) * Math.min(1, accel * dt);
-  if (keys.Space && player.grounded) { player.vel.y = JUMP; player.grounded = false; }
+  if (keys.Space && player.grounded) { player.vel.y = JUMP; player.grounded = false; sfx.jump(); }
   player.vel.y -= GRAVITY * dt;
 
   moveWithCollision(player.pos, player.vel.x * dt, player.vel.z * dt, PLAYER_R);
   player.pos.y += player.vel.y * dt;
   const g = groundAt(player.pos.x, player.pos.z, player.pos.y - player.vel.y * dt, PLAYER_R);
+  const fallSpeed = -player.vel.y, wasGrounded = player.grounded;
   if (player.pos.y <= g) { player.pos.y = g; player.vel.y = 0; player.grounded = true; } else player.grounded = false;
+  const surface = player.pos.y > 0.05 ? 'metal' : 'concrete'; // standing on cover vs the arena floor
+  if (player.grounded && !wasGrounded && fallSpeed > 3) { sfx.land(Math.min(1, (fallSpeed - 3) / 9), surface); stepDist = 0; }
+  // footsteps by distance travelled: longer strides when sprinting, quieter when aiming
+  const hSpeed = Math.hypot(player.vel.x, player.vel.z);
+  if (player.grounded && hSpeed > 1.5) {
+    stepDist += hSpeed * dt;
+    const stride = sprint ? 2.6 : 2.1;
+    if (stepDist >= stride) { stepDist -= stride; sfx.footstep(sprint ? 1.15 : ads ? 0.45 : 0.8, surface); }
+  } else stepDist = Math.min(stepDist, 1.6); // first step comes quickly after starting to move
   player.pos.x = THREE.MathUtils.clamp(player.pos.x, -ARENA + 1, ARENA - 1);
   player.pos.z = THREE.MathUtils.clamp(player.pos.z, -ARENA + 1, ARENA - 1);
 
   // weapons
   fireCd -= dt;
-  if (reloadT > 0) { reloadT -= dt; if (reloadT <= 0) { weaponState[cur].ammo = w.mag; hud.reload.classList.remove('on'); updateHud(); } }
+  if (reloadT > 0) { reloadT -= dt; if (reloadT <= 0) { weaponState[cur].ammo = w.mag; reloadSound = null; hud.reload.classList.remove('on'); updateHud(); } }
   if (locked && (w.auto ? mouseDown : justPressed)) fire();
   justPressed = false;
   recoilPitch *= Math.pow(0.0005, dt);
@@ -1075,6 +1060,7 @@ function frame() {
   updateDamageNumbers(dt);
   drawMinimap(performance.now());
   arena.update(camera); fx.update(dt);
+  setListener(camera.position.x, camera.position.z, player.yaw);
   gfx.render();
   requestAnimationFrame(frame);
 }
